@@ -321,6 +321,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   zero-edit candidates safely (thanks @SparshGarg999, #102).
 - Route optimizer-role MiniMax calls through the MiniMax backend (thanks
   @jcforever1, #116).
+- The WebUI Results tab reads the run folders the trainer writes. It expected a
+  `<benchmark>/<run>/config.yaml` layout that nothing produces, so a finished
+  run showed up as its `skills/` and `steps/` folders with no score. It now
+  lists each run with its benchmark, best selection score and step count, from
+  `config.json`, `summary.json` and `history.json` (#492).
 - Surface Claude CLI spawn failures instead of silently turning them into zero
   scores (thanks @Phoenix0531-sudo, #126).
 - Improve Claude CLI behavior on Windows, including `.cmd` resolution and
