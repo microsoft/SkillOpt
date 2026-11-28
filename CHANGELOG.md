@@ -315,6 +315,12 @@ All notable changes to SkillOpt are documented here. This project adheres to
   scans linear-time (thanks @zixuanguo786-ctrl, #103; follow-up #136).
 - Package Markdown prompt assets in wheels and tolerate Windows temporary-file
   cleanup failures (thanks @nankingjing, #135; follow-up #137).
+- The `codex_exec` target sends its prompt to `codex exec -` over stdin, as the
+  optimizer and SkillOpt-Sleep backends do. With the prompt as an argument,
+  Codex also read the trainer's stdin and appended it, so a run started from a
+  pipe (the Copilot MCP plugin, `ssh host cmd`, `docker run -i`) hung until the
+  rollout timed out, or sent whatever arrived on that pipe to the model
+  (#490).
 - Exclude sub-agent transcripts and plugin-generated sessions from Sleep task
   mining (thanks @codeL1985, #99).
 - Normalize validation-gate density against the proposed edits and handle
