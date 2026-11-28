@@ -154,6 +154,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- SpreadsheetBench code extraction handles a reply whose code fence is never
+  closed. A reply cut off at the token limit after a ```python line made
+  `extract_code` return the whole reply, so the fence line and any prose before
+  it were run as Python and the attempt failed with a SyntaxError. The code
+  after the opening fence is now returned (thanks @Shizoqua).
 - `scripts/train.py` accepts `--slow_update_gate_with_selection`. The config key
   `optimizer.slow_update_gate_with_selection` exists, but the flag was never
   added, so `--slow_update_gate_with_selection true` failed with an
