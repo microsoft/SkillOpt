@@ -50,8 +50,10 @@ def _is_in_protected_region(skill: str, target: str) -> bool:
     target_end = target_idx + len(target)
     for start_marker, end_marker in _PROTECTED_REGIONS:
         start_idx = skill.find(start_marker)
-        end_idx = skill.find(end_marker)
-        if start_idx == -1 or end_idx == -1:
+        if start_idx == -1:
+            continue
+        end_idx = skill.find(end_marker, start_idx + len(start_marker))
+        if end_idx == -1:
             continue
         region_end = end_idx + len(end_marker)
         # A target that starts in editable text but runs into the region would
