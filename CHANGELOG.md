@@ -154,6 +154,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- SkillOpt-Sleep's rubric judge treats a reply with no `score` as unparsable.
+  A JSON reply that had a reason but no score defaulted the score to 0.0 and
+  returned the judge's reason as the rationale, so a failure could be reported
+  with the judge's own words as its cause. Such a reply now returns
+  `judge-parse-failed`, as a `"score": null` reply already does (thanks @Shizoqua).
 - `scripts/train.py` accepts `--slow_update_gate_with_selection`. The config key
   `optimizer.slow_update_gate_with_selection` exists, but the flag was never
   added, so `--slow_update_gate_with_selection true` failed with an
