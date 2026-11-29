@@ -26,9 +26,9 @@ env:
   data_path: ""
   split_output_dir: ""
   appworld_root: ~/.appworld-roots/skillopt-appworld
-  appworld_venv: ""                # venv whose bin/appworld serves the data; "" = $APPWORLD_VENV
+  appworld_venv: ""                # AppWorld's own venv (its bin/python runs the servers); "" = $APPWORLD_VENV
   workers: 16
-  port_base: 23100                 # each concurrent SkillOpt process needs its own range
+  port_base: 23100                 # per-port locks let concurrent runs share a range
   port_span: 64
   max_steps: 50                    # AppWorld official budget
   max_completion_tokens: 16384     # per model call

@@ -22,14 +22,20 @@ from __future__ import annotations
 
 import atexit
 import concurrent.futures
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
 import queue
+import signal
 import socket
+import tempfile
 import threading
 import time
 import traceback
+from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -165,8 +171,13 @@ class GuardedServer(AppWorldServer):
 
 
 _PORT_LOCK = threading.Lock()
-_PORTS_IN_USE: set[int] = set()
 _LIVE_SERVERS: set[GuardedServer] = set()
+
+# Per-port lock files, shared by every SkillOpt process of this user on this host. A process holds
+# a port's lock for its server's whole life, so two runs with overlapping port ranges never pick
+# the same port. The kernel drops the lock when the holder dies (even by SIGKILL), and the file
+# names the server pid, so the next run can find and stop a server whose owner died.
+PORT_LOCK_DIR = Path(tempfile.gettempdir()) / f"skillopt-appworld-ports-{os.getuid()}"
 
 
 def _stop_all_live_servers() -> None:
@@ -190,8 +201,82 @@ def _port_is_free(port: int) -> bool:
     return True
 
 
+def _is_appworld_server(pid: int, port: int) -> bool:
+    """True if ``pid`` is an AppWorld environment server on ``port`` (Linux /proc; else False)."""
+    try:
+        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    return b"appworld.serve.environment:app" in argv and str(port).encode() in argv
+
+
+def _stop_stale_server(lock_file: Any, port: int) -> None:
+    """Called holding the port's lock: stop the server a dead owner left on this port, if any."""
+    lock_file.seek(0)
+    try:
+        stale_pid = int(json.loads(lock_file.read() or "{}").get("server_pid") or 0)
+    except (ValueError, AttributeError):
+        stale_pid = 0
+    if stale_pid <= 0 or not _is_appworld_server(stale_pid, port):
+        return
+    print(f"    [appworld rollout] stopping stale AppWorld server pid {stale_pid} on port {port} "
+          "(its owner exited without cleanup)", flush=True)
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(stale_pid, sig)
+        except ProcessLookupError:
+            return
+        for _ in range(50):
+            if not _is_appworld_server(stale_pid, port):
+                return
+            time.sleep(0.2)
+
+
+class PortClaim:
+    """An exclusive per-port lock, held until ``release``."""
+
+    def __init__(self, port: int, lock_file: Any) -> None:
+        self.port, self._file = port, lock_file
+
+    def record(self, server_pid: int) -> None:
+        self._file.seek(0)
+        self._file.truncate()
+        self._file.write(json.dumps({"owner_pid": os.getpid(), "server_pid": server_pid, "port": self.port}))
+        self._file.flush()
+
+    def release(self) -> None:
+        if self._file.closed:
+            return
+        try:
+            self._file.seek(0)
+            self._file.truncate()  # nothing left to sweep
+        finally:
+            self._file.close()  # closing drops the flock
+
+
+def _try_claim(port: int) -> PortClaim | None:
+    PORT_LOCK_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock_file = (PORT_LOCK_DIR / f"{port}.lock").open("a+")
+    try:
+        fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock_file.close()
+        return None  # another live SkillOpt process owns this port
+    _stop_stale_server(lock_file, port)
+    if not _port_is_free(port):
+        lock_file.close()
+        return None  # held by something that is not ours
+    return PortClaim(port, lock_file)
+
+
 class ServerPool:
-    """``size`` AppWorld servers on free ports of [port_base, port_base + port_span)."""
+    """``size`` AppWorld servers on free ports of [port_base, port_base + port_span).
+
+    A server that dies or times out is replaced. If a replacement fails to start, the pool runs
+    with one server fewer; once none is left, ``acquire`` raises instead of waiting forever.
+    ``close`` stops every server, busy ones included, so episodes still running end at their
+    next server request.
+    """
 
     def __init__(self, size: int, *, root: Path, venv: Path, log_dir: Path, port_base: int,
                  port_span: int, request_timeout: float) -> None:
@@ -199,35 +284,49 @@ class ServerPool:
         self.port_base, self.port_span = port_base, port_span
         self.request_timeout = request_timeout
         self.idle: queue.Queue[GuardedServer] = queue.Queue()
-        self.ports: list[int] = []
+        self.busy: set[GuardedServer] = set()
+        self.claims: dict[int, PortClaim] = {}
+        self.closed = False
+        self._lock = threading.Lock()
         with concurrent.futures.ThreadPoolExecutor(max_workers=size) as pool:
-            servers = list(pool.map(lambda _: self._new_server(), range(size)))
-        for server in servers:
-            self.idle.put(server)
+            starts = [pool.submit(self._new_server) for _ in range(size)]
+        errors = [future.exception() for future in starts if future.exception() is not None]
+        for future in starts:
+            if future.exception() is None:
+                self.idle.put(future.result())
+        self.capacity = self.idle.qsize()
+        if errors:
+            self.close()
+            raise errors[0]
 
-    def _claim_port(self) -> int:
+    def _claim_port(self) -> PortClaim:
         with _PORT_LOCK:
             for port in range(self.port_base, self.port_base + self.port_span):
-                if port not in _PORTS_IN_USE and _port_is_free(port):
-                    _PORTS_IN_USE.add(port)
-                    return port
+                if port in self.claims:
+                    continue
+                claim = _try_claim(port)
+                if claim is not None:
+                    self.claims[port] = claim
+                    return claim
         raise RuntimeError(
-            f"no free AppWorld port in [{self.port_base}, {self.port_base + self.port_span}); "
-            "stale servers from an earlier run, or two processes sharing one port range")
+            f"no free AppWorld port in [{self.port_base}, {self.port_base + self.port_span}): every port "
+            "is held by another SkillOpt process or by a non-AppWorld listener; widen env.port_span")
 
     def _release_port(self, port: int) -> None:
         with _PORT_LOCK:
-            _PORTS_IN_USE.discard(port)
+            claim = self.claims.pop(port, None)
+        if claim is not None:
+            claim.release()
 
     def _new_server(self) -> GuardedServer:
-        port = self._claim_port()
-        server = GuardedServer(port, self.root, self.venv, self.log_dir / f"{port}.log",
+        claim = self._claim_port()
+        server = GuardedServer(claim.port, self.root, self.venv, self.log_dir / f"{claim.port}.log",
                                request_timeout=self.request_timeout)
         try:
-            server.start()
-        except Exception:
+            server.start(on_spawn=claim.record)  # pid on disk before the readiness wait
+        except BaseException:
             server.stop()
-            self._release_port(port)
+            self._release_port(claim.port)
             raise
         _LIVE_SERVERS.add(server)
         return server
@@ -240,21 +339,55 @@ class ServerPool:
             self._release_port(server.port)
 
     def acquire(self) -> GuardedServer:
-        return self.idle.get()
+        while True:
+            if self.closed:
+                raise RuntimeError("the AppWorld server pool is closed")
+            try:
+                server = self.idle.get(timeout=1.0)
+            except queue.Empty:
+                with self._lock:
+                    if self.capacity <= 0:
+                        raise RuntimeError("no AppWorld server left: every replacement server failed to start "
+                                           f"(see {self.log_dir})") from None
+                continue
+            with self._lock:
+                self.busy.add(server)
+            return server
 
     def release(self, server: GuardedServer, healthy: bool) -> None:
-        if healthy and not server.dead and server.proc is not None and server.proc.poll() is None:
+        with self._lock:
+            self.busy.discard(server)
+        reusable = (healthy and not server.dead and not server.needs_restart
+                    and server.proc is not None and server.proc.poll() is None)
+        if reusable and not self.closed:
             self.idle.put(server)
             return
         self._retire(server)
-        self.idle.put(self._new_server())
+        if self.closed:
+            return
+        try:
+            replacement = self._new_server()
+        except Exception as error:  # noqa: BLE001 - shrink the pool, never hang the batch
+            with self._lock:
+                self.capacity -= 1
+                left = self.capacity
+            print(f"    [appworld rollout] WARNING: a replacement AppWorld server failed to start "
+                  f"({type(error).__name__}: {str(error)[:300]}); {left} server(s) left", flush=True)
+            return
+        self.idle.put(replacement)
 
     def close(self) -> None:
+        self.closed = True
+        with self._lock:
+            busy = list(self.busy)
+        for server in busy:
+            server.dead = True  # its episode fails at the next request instead of running on
         while True:
             try:
-                server = self.idle.get_nowait()
+                busy.append(self.idle.get_nowait())
             except queue.Empty:
                 break
+        for server in busy:
             self._retire(server)
 
 
@@ -423,6 +556,40 @@ def _run_one(item: dict, *, pool: ServerPool, chat: SkillOptChat, experiment: st
     return result, record
 
 
+SYSTEMIC_INFRA_FRACTION = 0.9
+
+
+def _raise_on_systemic_failure(results: list[dict]) -> None:
+    """Abort when (nearly) every task was an infrastructure failure: the setup is broken, and a
+    batch of zeros would otherwise look like a finished, terrible run."""
+    failed = [r for r in results if r.get("infra_failure")]
+    if not results or len(failed) < SYSTEMIC_INFRA_FRACTION * len(results):
+        return
+    reason, count = Counter(str(r.get("fail_reason") or "unknown") for r in failed).most_common(1)[0]
+    raise RuntimeError(f"AppWorld rollout: {len(failed)}/{len(results)} tasks were infrastructure failures "
+                       f"(most common, {count}x: {reason})")
+
+
+@contextlib.contextmanager
+def _sigterm_as_exit() -> Iterator[None]:
+    """Turn SIGTERM into SystemExit while the batch runs, so the cleanup in ``run_batch`` (and
+    atexit) stops the servers instead of leaving them holding their ports. Only in the main
+    thread, and only when nobody else has installed a SIGTERM handler."""
+    if (threading.current_thread() is not threading.main_thread()
+            or signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL):
+        yield
+        return
+
+    def _exit(signum: int, _frame: Any) -> None:
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, _exit)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+
 def run_batch(
     *,
     items: list[dict],
@@ -446,10 +613,12 @@ def run_batch(
     out.mkdir(parents=True, exist_ok=True)
     if not items:
         return []
+    if not str(appworld_venv or "").strip():
+        raise ValueError("no AppWorld venv: set env.appworld_venv or $APPWORLD_VENV")
     root = Path(os.path.expanduser(appworld_root)).resolve()
     venv = Path(os.path.expanduser(appworld_venv))
-    if not (venv / "bin" / "appworld").exists():
-        raise FileNotFoundError(f"AppWorld CLI missing: {venv / 'bin' / 'appworld'}")
+    if not (venv / "bin" / "python").exists():
+        raise FileNotFoundError(f"AppWorld venv has no Python: {venv / 'bin' / 'python'}")
     if not (root / "data" / "tasks").is_dir():
         raise FileNotFoundError(f"AppWorld data missing under {root}")
     # one AppWorld experiment per rollout directory, so repeated tasks never share state
@@ -461,32 +630,33 @@ def run_batch(
     size = max(1, min(int(workers), len(items)))
     print(f"    [appworld rollout] tasks={len(items)} servers={size} experiment={experiment}", flush=True)
 
-    pool = ServerPool(size, root=root, venv=venv, log_dir=out / "appworld_servers",
-                      port_base=port_base, port_span=port_span, request_timeout=request_timeout)
     results: dict[str, dict] = {}
-    lock = threading.Lock()
-    done = 0
-    try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=size) as executor, \
-                (out / "episodes.jsonl").open("a", encoding="utf-8") as episodes:
-            futures = {
-                executor.submit(_run_one, item, pool=pool, chat=chat, experiment=experiment,
-                                template=template, max_steps=max_steps, token_wall=token_wall,
-                                out_root=out, fail_reason_style=fail_reason_style,
-                                app_descriptions=app_descriptions): item
-                for item in items
-            }
-            for future in concurrent.futures.as_completed(futures):
-                result, record = future.result()
-                with lock:
+    with _sigterm_as_exit():
+        pool = ServerPool(size, root=root, venv=venv, log_dir=out / "appworld_servers",
+                          port_base=port_base, port_span=port_span, request_timeout=request_timeout)
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=size)
+        try:
+            with (out / "episodes.jsonl").open("a", encoding="utf-8") as episodes:
+                futures = {
+                    executor.submit(_run_one, item, pool=pool, chat=chat, experiment=experiment,
+                                    template=template, max_steps=max_steps, token_wall=token_wall,
+                                    out_root=out, fail_reason_style=fail_reason_style,
+                                    app_descriptions=app_descriptions): item
+                    for item in items
+                }
+                for future in concurrent.futures.as_completed(futures):
+                    result, record = future.result()
                     results[result["id"]] = result
                     episodes.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
                     episodes.flush()
-                    done += 1
                     tgc = sum(r["hard"] for r in results.values())
-                    print(f"    [appworld rollout] {done}/{len(items)} {result['id']} "
+                    print(f"    [appworld rollout] {len(results)}/{len(items)} {result['id']} "
                           f"tgc={result['hard']} score={result['soft']:.2f} stop={result['stop_reason']} "
-                          f"(running TGC {tgc}/{done})", flush=True)
-    finally:
-        pool.close()
+                          f"(running TGC {tgc}/{len(results)})", flush=True)
+        finally:
+            # On an error or Ctrl-C: drop the queued tasks and stop every server, so episodes
+            # still running end at their next server request.
+            executor.shutdown(wait=False, cancel_futures=True)
+            pool.close()
+    _raise_on_systemic_failure(list(results.values()))
     return [results[str(item["id"])] for item in items]

@@ -10,7 +10,12 @@ import pytest
 from skillopt.envs.appworld import make_split
 from skillopt.envs.appworld.adapter import AppWorldAdapter
 from skillopt.envs.appworld.dataloader import AppWorldDataLoader
-from skillopt.envs.appworld.episode import REACT_PROMPT_PATH, initial_messages, load_app_descriptions
+from skillopt.envs.appworld.episode import (
+    REACT_PROMPT_PATH,
+    SERVER_ENV_ALLOWLIST,
+    initial_messages,
+    load_app_descriptions,
+)
 from skillopt.envs.appworld.grading import grade_rollout
 from skillopt.envs.appworld.rollout import (
     _conversation_for_reflection,
@@ -253,3 +258,289 @@ def test_load_app_descriptions_fails_loudly(tmp_path: Path, stdout: str, rc: int
     with pytest.raises((RuntimeError, ValueError)):
         load_app_descriptions(_fake_venv(tmp_path, stdout, rc))
 
+
+
+# ── Server contract: a fake AppWorld venv whose ``bin/python`` serves the environment routes ──
+
+_FAKE_PYTHON = r'''#!{python}
+import json, os, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HOME = Path(__file__).resolve().parent.parent
+RECORDS = HOME / "records"
+RECORDS.mkdir(exist_ok=True)
+MODE = (HOME / "mode").read_text().strip() if (HOME / "mode").exists() else "ok"
+
+if sys.argv[1:2] == ["-c"]:
+    print(json.dumps([{{"name": "spotify", "description": "A music app."}}], indent=1))
+    sys.exit(0)
+
+args = sys.argv[1:]
+host, port = args[args.index("--host") + 1], int(args[args.index("--port") + 1])
+(RECORDS / f"server-{{os.getpid()}}.json").write_text(json.dumps({{"argv": args, "env": dict(os.environ)}}))
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _reply(self, code, output):
+        body = json.dumps({{"output": output}}).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self._reply(200, "AppWorld")
+
+    def do_POST(self):
+        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{{}}")
+        with (RECORDS / "requests.jsonl").open("a") as f:
+            f.write(json.dumps({{"pid": os.getpid(), "route": self.path, "payload": payload}}) + "\n")
+        if self.path == "/initialize":
+            if MODE == "broken":
+                return self._reply(500, None)
+            return self._reply(200, {{"task_id": payload["task_id"], "instruction": "do it", "datetime": "now",
+                                     "supervisor": {{"first_name": "A", "last_name": "B", "email": "e",
+                                                    "phone_number": "p"}}}})
+        if self.path == "/execute":
+            return self._reply(200, "ok")
+        if self.path == "/task_completed":
+            return self._reply(200, True)
+        if self.path == "/evaluate":
+            return self._reply(200, {{"success": True, "num_tests": 1, "difficulty": 1, "failures": [],
+                                     "passes": [{{"requirement": "r", "label": "no_op_fail"}}]}})
+        return self._reply(200, None)
+
+
+ThreadingHTTPServer((host, port), Handler).serve_forever()
+'''
+
+
+def _serving_venv(tmp_path: Path, mode: str = "ok") -> Path:
+    import sys
+
+    venv = tmp_path / "aw_venv"
+    (venv / "bin").mkdir(parents=True)
+    python = venv / "bin" / "python"
+    python.write_text(_FAKE_PYTHON.format(python=sys.executable))
+    python.chmod(0o755)
+    (venv / "mode").write_text(mode)
+    return venv
+
+
+def _records(venv: Path) -> tuple[list[dict], list[dict]]:
+    records = venv / "records"
+    servers = [json.loads(p.read_text()) | {"pid": int(p.stem.split("-")[1])} for p in records.glob("server-*.json")]
+    lines = (records / "requests.jsonl").read_text().splitlines() if (records / "requests.jsonl").exists() else []
+    return servers, [json.loads(line) for line in lines]
+
+
+def _free_port_base() -> int:
+    import socket
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _scripted_target(**_: object):
+    """Call execute_code once, then answer without a tool call."""
+    messages = _["messages"]
+    if any(m.get("role") == "tool" for m in messages):
+        return {"content": "done", "metadata": {"finish_reason": "stop"}}, {"completion_tokens": 1}
+    call = {"id": "c1", "function": {"name": "execute_code",
+                                     "arguments": json.dumps({"code": "apis.supervisor.complete_task()"})}}
+    return {"content": "", "tool_calls": [call], "metadata": {"finish_reason": "tool_calls"}}, {"completion_tokens": 3}
+
+
+def _batch(tmp_path: Path, venv: Path, n_tasks: int, workers: int) -> list[dict]:
+    root = _fake_root(tmp_path)
+    items = [{"id": f"t{i}", "task_id": f"aaa1111_{i}", "instruction": "do it"} for i in range(n_tasks)]
+    return run_batch(items=items, skill_content="", out_root=str(tmp_path / "out"), appworld_root=str(root),
+                     appworld_venv=str(venv), workers=workers, port_base=_free_port_base(), port_span=40,
+                     max_steps=50, max_completion_tokens=64, episode_token_wall=0, request_timeout=30,
+                     call_timeout=None)
+
+
+def _alive(pid: int) -> bool:
+    import os
+
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return Path(f"/proc/{pid}").exists() and "zombie" not in Path(f"/proc/{pid}/status").read_text()
+
+
+@pytest.fixture
+def server_sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from skillopt.envs.appworld import rollout
+
+    monkeypatch.setattr(rollout, "PORT_LOCK_DIR", tmp_path / "locks")
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")  # nothing listens there
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.delenv("no_proxy", raising=False)  # so only the code's own bypass can save it
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.setenv("FAKE_PROVIDER_API_KEY", "sk-secret")
+    return rollout
+
+
+@pytest.mark.skipif(not Path("/proc").is_dir(), reason="uses /proc to check server processes")
+def test_run_batch_server_contract(tmp_path: Path, server_sandbox, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server_sandbox, "chat_target_messages", _scripted_target)
+    venv = _serving_venv(tmp_path)
+    results = _batch(tmp_path, venv, n_tasks=3, workers=2)
+
+    assert [r["hard"] for r in results] == [1, 1, 1]  # requests reached the servers despite http_proxy
+    servers, requests = _records(venv)
+    assert servers
+    for server in servers:
+        argv, env = server["argv"], server["env"]
+        assert argv[:2] == ["-m", "uvicorn"] and "appworld.serve.environment:app" in argv
+        assert argv[argv.index("--host") + 1] == "127.0.0.1"
+        assert "FAKE_PROVIDER_API_KEY" not in env and "http_proxy" not in env and "HTTP_PROXY" not in env
+        assert set(env) - {"APPWORLD_ROOT", "APPWORLD_CACHE", "NO_PROXY", "no_proxy"} <= set(
+            SERVER_ENV_ALLOWLIST) | {k for k in env if k.startswith("LC_")}
+        assert not _alive(server["pid"]), "server left running after run_batch"
+    inits = [r["payload"] for r in requests if r["route"] == "/initialize"]
+    assert len(inits) == 3 and all(p["load_ground_truth"] is False for p in inits)
+    closes = [r["payload"]["task_id"] for r in requests if r["route"] == "/close"]
+    assert sorted(closes) == sorted(p["task_id"] for p in inits)  # one world per task
+    assert all(p.read_text() == "" for p in (tmp_path / "locks").glob("*.lock"))  # ports released
+
+
+class _Abort(BaseException):
+    pass
+
+
+@pytest.mark.skipif(not Path("/proc").is_dir(), reason="uses /proc to check server processes")
+def test_run_batch_cancels_queued_tasks_on_error(tmp_path: Path, server_sandbox,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    def _explode(**_: object):
+        raise _Abort("stop")
+
+    monkeypatch.setattr(server_sandbox, "chat_target_messages", _explode)
+    venv = _serving_venv(tmp_path)
+    with pytest.raises(_Abort):
+        _batch(tmp_path, venv, n_tasks=8, workers=1)
+    servers, requests = _records(venv)
+    assert len([r for r in requests if r["route"] == "/initialize"]) <= 2  # the queued tasks never ran
+    assert all(not _alive(s["pid"]) for s in servers)
+
+
+def test_run_batch_aborts_when_every_task_is_an_infrastructure_failure(
+        tmp_path: Path, server_sandbox, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server_sandbox, "chat_target_messages", _scripted_target)
+    with pytest.raises(RuntimeError, match="infrastructure failures"):
+        _batch(tmp_path, _serving_venv(tmp_path, mode="broken"), n_tasks=2, workers=1)
+
+
+def test_run_batch_needs_an_appworld_venv(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="APPWORLD_VENV"):
+        run_batch(items=[{"id": "t", "task_id": "x"}], skill_content="", out_root=str(tmp_path / "o"),
+                  appworld_root=str(tmp_path), appworld_venv="", workers=1, port_base=1, port_span=1,
+                  max_steps=1, max_completion_tokens=1, episode_token_wall=0, request_timeout=1,
+                  call_timeout=None)
+
+
+def test_a_port_lock_excludes_a_second_claim(tmp_path: Path, server_sandbox) -> None:
+    port = _free_port_base()
+    first = server_sandbox._try_claim(port)
+    assert first is not None
+    assert server_sandbox._try_claim(port) is None  # what a second run sharing the range sees
+    first.release()
+    second = server_sandbox._try_claim(port)
+    assert second is not None
+    second.release()
+
+
+def test_pool_acquire_raises_once_no_server_can_be_started(tmp_path: Path) -> None:
+    import queue
+    import threading
+
+    from skillopt.envs.appworld.rollout import ServerPool
+
+    class _Server:
+        port, dead, needs_restart, proc = 1, False, False, None
+
+        def stop(self) -> None:
+            pass
+
+    pool = ServerPool.__new__(ServerPool)
+    pool.idle, pool.busy, pool.claims, pool.closed = queue.Queue(), set(), {}, False
+    pool._lock, pool.capacity, pool.log_dir = threading.Lock(), 1, tmp_path
+
+    def _fail() -> None:
+        raise RuntimeError("cannot start")
+
+    pool._new_server = _fail
+    server = _Server()
+    pool.idle.put(server)
+    pool.release(pool.acquire(), healthy=False)  # its replacement fails to start
+    assert pool.capacity == 0
+    with pytest.raises(RuntimeError, match="no AppWorld server left"):
+        pool.acquire()
+
+
+def test_stop_tolerates_a_server_that_already_exited(monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    from skillopt.envs.appworld.episode import AppWorldServer
+
+    server = AppWorldServer(1, Path("."), Path("."), Path("log"))
+    server.proc = SimpleNamespace(pid=999999, poll=lambda: None)
+
+    def _gone(*_: object) -> None:
+        raise ProcessLookupError
+
+    monkeypatch.setattr(os, "killpg", _gone)
+    server.stop()
+
+
+def test_sigterm_becomes_system_exit_during_a_batch() -> None:
+    import os
+    import signal
+
+    from skillopt.envs.appworld.rollout import _sigterm_as_exit
+
+    with pytest.raises(SystemExit), _sigterm_as_exit():
+        os.kill(os.getpid(), signal.SIGTERM)
+    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+
+
+def test_unknown_tools_are_refused_not_executed() -> None:
+    from skillopt.envs.appworld.episode import ChatModel, run_episode
+
+    class _Server:
+        root, needs_restart = Path("/nonexistent"), False
+
+        def __init__(self) -> None:
+            self.routes: list[tuple[str, dict]] = []
+
+        def post(self, route: str, payload: dict) -> object:
+            self.routes.append((route, payload))
+            if route == "/initialize":
+                return {"instruction": "x", "datetime": "d", "supervisor": {
+                    "first_name": "A", "last_name": "B", "email": "e", "phone_number": "p"}}
+            if route == "/evaluate":
+                return {"success": False, "num_tests": 1, "passes": [], "failures": [{"requirement": "r"}]}
+            return None
+
+    class _Chat(ChatModel):
+        calls = 0
+
+        def complete(self, messages, tools, max_tokens):
+            self.calls += 1
+            if self.calls == 1:
+                return {"tool_calls": [{"id": "c", "function": {"name": "print", "arguments": "{}"}}]}, {}
+            return {"content": "done"}, {}
+
+    server = _Server()
+    episode = run_episode(_Chat(), server, "aaa1111_1", "exp", template="{{ instruction }}", app_descriptions="[]")
+    assert [route for route, _ in server.routes] == ["/initialize", "/task_completed", "/evaluate", "/close"]
+    assert episode.dispatches == []
+    assert "unknown tool" in episode.messages[3]["content"]

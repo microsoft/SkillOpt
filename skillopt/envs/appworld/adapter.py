@@ -16,12 +16,13 @@ class AppWorldAdapter(EnvAdapter):
     Parameters
     ----------
     appworld_root / appworld_venv : str
-        AppWorld data root (``data/tasks`` etc.) and the venv whose ``bin/appworld`` serves it (``$APPWORLD_VENV`` if empty).
+        AppWorld data root (``data/tasks`` etc.) and AppWorld's own venv, whose ``bin/python`` runs the
+        environment servers (``$APPWORLD_VENV`` if empty; one of the two is required).
     workers : int
         Concurrent episodes, one AppWorld server each.
     port_base / port_span : int
-        Servers bind free ports in [port_base, port_base + port_span). Give each concurrently
-        running SkillOpt process its own range.
+        Servers bind free ports in [port_base, port_base + port_span) on 127.0.0.1. A per-port
+        lock keeps concurrent SkillOpt processes off each other's ports, so ranges may overlap.
     max_steps : int
         Executed tool calls per episode (AppWorld official: 50).
     max_completion_tokens : int

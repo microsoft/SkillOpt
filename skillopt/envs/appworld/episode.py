@@ -4,7 +4,8 @@ Protocol:
   * prompt: system = ``SYSTEM_PROMPT``; user = the task instruction followed by AppWorld's
     official react_code few-shot walkthrough (``prompts/react_code_instructions.txt``, copied
     unchanged from AppWorld's ``experiments/prompts/react_code_agent/instructions.txt`` at commit
-    42b5bcf, Apache-2.0, https://github.com/StonyBrookNLP/appworld). Its placeholders are filled
+    42b5bcf, Apache-2.0, https://github.com/StonyBrookNLP/appworld; licence and notice in
+    ``prompts/LICENSE`` and ``prompts/NOTICE``). Its placeholders are filled
     as AppWorld's own react_code agent fills them: the instruction, the supervisor, and the app
     descriptions (``load_app_descriptions``) and three closing lines (date/time, the ``execute_code`` convention,
     the call budget)
@@ -16,9 +17,20 @@ Protocol:
   * tool results clipped at 60000 characters with a trailing "[truncated]" line
   * the episode ends when the model replies without a tool call, when the budget is exhausted,
     on truncation, or when the conversation outgrows the model context (``ContextOverflow``)
-  * tool-call arguments that are not valid JSON become ``{}``
+  * tool-call arguments that are not valid JSON become ``{}``; a call to any tool other than
+    ``execute_code`` is answered with an error and not executed
   * grading: ``grading.grade_rollout`` on AppWorld's ``/evaluate`` output (official TGC, plus the
-    fraction of the task's ``no_op_fail`` tests passed)
+    fraction of the task's ``no_op_fail`` tests passed); then ``/close`` releases the task's world
+
+This adapts the react_code protocol to native tool calls; it is not AppWorld's own agent loop, so
+scores are not comparable with the AppWorld leaderboard.
+
+Server: AppWorld's environment server app (``appworld.serve.environment:app``, the app that
+``appworld serve environment`` runs) is started with uvicorn from AppWorld's own venv, bound to
+127.0.0.1. The CLI itself always binds 0.0.0.0, which would expose ``/execute`` (arbitrary code)
+on the network, and it kills whatever process holds the requested port before binding. The
+server gets only an allowlisted environment (``server_environment``), never the caller's
+provider keys. Requests to it bypass any configured HTTP proxy.
 
 The caller supplies a ``ChatModel`` that makes one model call with the messages, the tool spec
 and a max_tokens, and returns the assistant message plus usage. Sampling settings are the
@@ -27,18 +39,19 @@ caller's choice.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
 import re
-import socket
+import signal
 import subprocess
 import time
 import urllib.request
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from skillopt.envs.appworld.grading import grade_rollout
 
@@ -52,11 +65,11 @@ INITIALIZE_RANDOM_SEED = 100     # AppWorld's own default
 INITIALIZE_TIMEOUT_S = 600       # /initialize timeout_seconds
 
 SYSTEM_PROMPT = (
-    "You are an autonomous assistant completing an enterprise workflow task.\n"
+    "You are an autonomous assistant completing a task in a world of simulated apps.\n"
     "\n"
     "Operating rules:\n"
     "- Use the provided tools to gather every fact you need. Never invent data that a tool "
-    "or an attached document did not give you.\n"
+    "did not give you.\n"
     "- Issue tool calls only through the native tool-call format. Never write a tool call as "
     "plain text.\n"
     "- Each tool result is returned to you before you continue, so call a tool, read its "
@@ -106,7 +119,13 @@ _APP_DESCRIPTIONS_SCRIPT = (
 
 def load_app_descriptions(venv: Path) -> str:
     """The app list AppWorld's react_code agent puts in its prompt, as that agent formats it
-    (``json.dumps([{"name": ..., "description": ...}, ...], indent=1)``)."""
+    (``json.dumps([{"name": ..., "description": ...}, ...], indent=1)``). Read once per venv per
+    process; a failure is not cached."""
+    return _load_app_descriptions(str(Path(venv).resolve()))
+
+
+@functools.lru_cache(maxsize=None)
+def _load_app_descriptions(venv: str) -> str:
     python = Path(venv) / "bin" / "python"
     proc = subprocess.run([str(python), "-c", _APP_DESCRIPTIONS_SCRIPT], capture_output=True, text=True,
                           stdin=subprocess.DEVNULL, timeout=300)
@@ -158,50 +177,92 @@ def initial_messages(info: dict[str, Any], template: str, budget: int = MAX_STEP
     ]
 
 
+# Environment variables an AppWorld server process may see. The server executes model-written
+# code and AppWorld's guard is in-process, not an OS sandbox, so nothing else (API keys, proxy
+# settings, cloud credentials) is passed on.
+SERVER_ENV_ALLOWLIST = ("PATH", "HOME", "LANG", "TMPDIR")
+SERVER_HOST = "127.0.0.1"
+
+def _open_local(request: urllib.request.Request | str, timeout: float) -> Any:
+    """Open a URL on a local server, never through an HTTP proxy, whatever http_proxy says."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout)
+
+
+def server_environment(root: Path) -> dict[str, str]:
+    """The whole environment of an AppWorld server process: the allowlist, ``LC_*``, and AppWorld's
+    own root and cache paths."""
+    env = {key: value for key, value in os.environ.items()
+           if key in SERVER_ENV_ALLOWLIST or key.startswith("LC_")}
+    env["APPWORLD_ROOT"] = str(root)
+    env["APPWORLD_CACHE"] = str(Path(root) / ".cache")
+    env["NO_PROXY"] = env["no_proxy"] = "localhost,127.0.0.1"
+    return env
+
+
+def server_command(venv: Path, port: int) -> list[str]:
+    """AppWorld's environment server app under uvicorn, on loopback only."""
+    return [str(Path(venv) / "bin" / "python"), "-m", "uvicorn", "appworld.serve.environment:app",
+            "--host", SERVER_HOST, "--port", str(port), "--log-level", "warning"]
+
+
 class AppWorldServer:
-    """One `appworld serve environment` process on its own port (one world per process)."""
+    """One AppWorld environment server process on its own port (one world at a time)."""
 
     def __init__(self, port: int, root: Path, venv: Path, log: Path) -> None:
         self.port, self.root, self.venv, self.log = port, root, venv, log
         self.proc: subprocess.Popen | None = None
+        self.needs_restart = False  # set when /close failed, so the world may still be loaded
 
-    def start(self, ready_timeout_s: float = 240.0) -> None:
+    def start(self, ready_timeout_s: float = 240.0, on_spawn: Callable[[int], None] | None = None) -> None:
+        """Start the server and wait until it answers. ``on_spawn(pid)`` runs right after the spawn."""
         self.log.parent.mkdir(parents=True, exist_ok=True)
-        env = dict(os.environ)
-        env["APPWORLD_ROOT"] = str(self.root)
-        env["APPWORLD_CACHE"] = str(self.root / ".cache")
-        env["NO_PROXY"] = env["no_proxy"] = "localhost,127.0.0.1"
-        self.proc = subprocess.Popen(
-            [str(self.venv / "bin" / "appworld"), "serve", "environment",
-             "--port", str(self.port), "--root", str(self.root), "--no-show-usage"],
-            stdout=self.log.open("ab"), stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL, env=env, start_new_session=True)
+        with self.log.open("ab") as log:
+            self.proc = subprocess.Popen(
+                server_command(self.venv, self.port), cwd=str(self.root),
+                stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                env=server_environment(self.root), start_new_session=True)
+        if on_spawn is not None:
+            on_spawn(self.proc.pid)
         deadline = time.monotonic() + ready_timeout_s
         while time.monotonic() < deadline:
             if self.proc.poll() is not None:
                 raise RuntimeError(f"appworld server on port {self.port} exited: {self.log.read_text()[-1500:]}")
-            with socket.socket() as probe:
-                probe.settimeout(1.0)
-                if probe.connect_ex(("127.0.0.1", self.port)) == 0:
-                    return
-            time.sleep(1.0)
+            try:
+                with _open_local(f"http://{SERVER_HOST}:{self.port}/", timeout=2.0):
+                    pass
+            except OSError:
+                time.sleep(1.0)
+                continue
+            # Something answered. If it is not our process (it failed to bind because another
+            # listener holds the port), our process exits, so check that it is still alive.
+            time.sleep(0.5)
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"appworld server on port {self.port} exited after the port answered "
+                                   f"(another process holds it?): {self.log.read_text()[-1500:]}")
+            return
         raise RuntimeError(f"appworld server on port {self.port} never became reachable")
 
     def post(self, route: str, payload: dict, timeout: float = 300.0) -> Any:
         body = json.dumps(payload).encode()
-        request = urllib.request.Request(f"http://127.0.0.1:{self.port}{route}", data=body,
+        request = urllib.request.Request(f"http://{SERVER_HOST}:{self.port}{route}", data=body,
                                          headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read())["output"]  # serve-environment wraps every payload
+        with _open_local(request, timeout=timeout) as response:
+            return json.loads(response.read())["output"]  # the environment server wraps every payload
 
     def stop(self) -> None:
         """Kill the server's whole session: it runs in its own, so a caller's process-group kill misses it."""
-        if self.proc and self.proc.poll() is None:
-            os.killpg(os.getpgid(self.proc.pid), 15)
+        if self.proc is None or self.proc.poll() is not None:
+            return
+        for sig, wait_s in ((signal.SIGTERM, 20), (signal.SIGKILL, 5)):
             try:
-                self.proc.wait(timeout=20)
+                os.killpg(self.proc.pid, sig)  # start_new_session: the group id is the server's pid
+            except ProcessLookupError:
+                return
+            try:
+                self.proc.wait(timeout=wait_s)
+                return
             except subprocess.TimeoutExpired:
-                os.killpg(os.getpgid(self.proc.pid), 9)
+                continue
 
 
 class ChatModel(ABC):
@@ -259,7 +320,23 @@ def run_episode(chat: ChatModel, server: AppWorldServer, task_id: str, experimen
         "max_interactions": max_steps, "timeout_seconds": INITIALIZE_TIMEOUT_S,
         "load_ground_truth": False, "random_seed": INITIALIZE_RANDOM_SEED,
         "include_direct_functions": False})
-    episode = Episode(task_id=task_id, messages=initial_messages(info, template, max_steps, app_descriptions=app_descriptions))
+    try:
+        return _play_and_grade(chat, server, task_id, experiment, info, template, max_steps, token_wall,
+                               app_descriptions)
+    finally:
+        # One world per task: release it (task DB cache, temp output DBs, frozen clock) before the
+        # server takes the next task. A server whose world could not be closed is replaced.
+        try:
+            server.post("/close", {"task_id": task_id})
+        except Exception:  # noqa: BLE001 - the task's own outcome stands; the server is replaced
+            server.needs_restart = True
+
+
+def _play_and_grade(chat: ChatModel, server: AppWorldServer, task_id: str, experiment: str,
+                    info: dict[str, Any], template: str, max_steps: int, token_wall: int,
+                    app_descriptions: str) -> Episode:
+    episode = Episode(task_id=task_id, messages=initial_messages(info, template, max_steps,
+                                                                 app_descriptions=app_descriptions))
     episode.initial_state_sha256 = state_fingerprint(server.root, experiment, task_id)
     tokens_left = token_wall
     started = time.monotonic()
@@ -294,13 +371,20 @@ def run_episode(chat: ChatModel, server: AppWorldServer, task_id: str, experimen
                 args = raw if isinstance(raw, dict) else json.loads(raw or "{}")
             except json.JSONDecodeError:
                 args = {}
+            call_id = call.get("id") or name
+            if name != "execute_code":
+                # Not executed and not counted against the budget.
+                episode.messages.append({"role": "tool", "name": name, "tool_call_id": call_id,
+                                         "content": json.dumps({"error": f"unknown tool {name!r}; the only "
+                                                                         "tool is execute_code"})})
+                continue
             if len(episode.dispatches) >= max_steps:
-                episode.messages.append({"role": "tool", "name": name, "tool_call_id": call.get("id") or name,
+                episode.messages.append({"role": "tool", "name": name, "tool_call_id": call_id,
                                          "content": json.dumps({"error": "interaction budget exhausted for this task",
                                                                 "budget": max_steps})})
                 episode.stop_reason = "budget_exhausted"
                 continue
-            code = args.get("code", "") if (name == "execute_code" and isinstance(args, dict)) else f"print({name}(**{args!r}))"
+            code = args.get("code", "") if isinstance(args, dict) else ""
             try:
                 output = server.post("/execute", {"task_id": task_id, "code": code})
                 text = output if isinstance(output, str) else json.dumps(output)
@@ -309,8 +393,7 @@ def run_episode(chat: ChatModel, server: AppWorldServer, task_id: str, experimen
                 text, outcome = json.dumps({"error": repr(error)}), "error"
             episode.dispatches.append({"tool_name": name, "code": code, "result_chars": len(text), "outcome": outcome})
             shown = text[:TOOL_RESULT_CHARS] + "\n[truncated]" if len(text) > TOOL_RESULT_CHARS else text
-            episode.messages.append({"role": "tool", "name": name, "tool_call_id": call.get("id") or name,
-                                     "content": shown})
+            episode.messages.append({"role": "tool", "name": name, "tool_call_id": call_id, "content": shown})
     episode.task_completed = bool(server.post("/task_completed", {"task_id": task_id}))
     episode.tracker = server.post("/evaluate", {"task_id": task_id, "suppress_errors": True,
                                                 "experiment_name": experiment})
@@ -323,6 +406,6 @@ def run_episode(chat: ChatModel, server: AppWorldServer, task_id: str, experimen
     return episode
 
 
-__all__ = ["MAX_STEPS", "EPISODE_TOKEN_WALL", "SYSTEM_PROMPT", "TOOLS", "AppWorldServer", "ChatModel",
-           "ContextOverflow", "Episode", "initial_messages", "load_app_descriptions", "render_react_prompt",
-           "run_episode"]
+__all__ = ["MAX_STEPS", "EPISODE_TOKEN_WALL", "SERVER_ENV_ALLOWLIST", "SYSTEM_PROMPT", "TOOLS", "AppWorldServer",
+           "ChatModel", "ContextOverflow", "Episode", "initial_messages", "load_app_descriptions",
+           "render_react_prompt", "run_episode", "server_command", "server_environment"]

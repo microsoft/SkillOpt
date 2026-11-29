@@ -16,9 +16,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   silently skipped for that epoch. `optimizer.longitudinal_parse_retries` re-asks
   when the answer has no parsable `slow_update_content` / `meta_skill_content`.
   Both have `scripts/train.py` flags.
-- **AppWorld benchmark** (`env.name: appworld`, `configs/appworld/`): the official
-  `react_code` protocol (AppWorld's few-shot prompt, one `execute_code` tool, 50
-  executed calls) with the skill appended to the system prompt. Scores come from
+- **AppWorld benchmark** (`env.name: appworld`, `configs/appworld/`): an adaptation
+  of AppWorld's `react_code` agent (its few-shot prompt, one native `execute_code`
+  tool, 50 executed calls) with the skill appended to the system prompt. AppWorld
+  environment servers bind 127.0.0.1, see only an allowlisted environment, bypass
+  HTTP proxies and hold a per-port lock for their lifetime. Scores come from
   AppWorld's `/evaluate` (`hard` = task goal completion, `soft` = fraction of
   tests passed). Splits are built locally with
   `python -m skillopt.envs.appworld.make_split` (train 90, val = dev 57, test =

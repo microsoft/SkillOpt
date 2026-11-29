@@ -1,0 +1,11 @@
+react_code_instructions.txt
+
+Source:   AppWorld, https://github.com/StonyBrookNLP/appworld
+File:     experiments/prompts/react_code_agent/instructions.txt
+Commit:   42b5bcf3cd334fee33f0c37c02070a9f5807add5
+Changes:  none; the file is copied unchanged.
+Licence:  Apache License 2.0, copyright the AppWorld authors. The full licence text is in
+          LICENSE in this directory.
+
+SkillOpt fills the file's {{ ... }} placeholders at run time and appends its own closing lines
+to the rendered prompt (see skillopt/envs/appworld/episode.py); the file itself is not modified.

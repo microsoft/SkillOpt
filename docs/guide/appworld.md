@@ -2,19 +2,24 @@
 
 [AppWorld](https://github.com/StonyBrookNLP/appworld) is a benchmark of everyday tasks: an agent writes Python against 9 simulated apps (Spotify, Venmo, a file system, a phone, and others) behind 457 APIs. Each task is graded by the benchmark's own state-based unit tests.
 
-SkillOpt's AppWorld environment runs the official `react_code` protocol:
+SkillOpt's AppWorld environment is an adaptation of AppWorld's `react_code` agent:
 
-- AppWorld's few-shot ReAct prompt.
-- One `execute_code` tool.
-- A budget of 50 executed tool calls per task.
+- AppWorld's few-shot ReAct prompt, copied unchanged and sent as one user message after the task instruction.
+- Native tool calls: one `execute_code` tool instead of fenced code blocks in the reply.
+- A short system prompt of SkillOpt's own and three closing lines after the few-shot (date and time, the `execute_code` convention, the call budget).
+- AppWorld's budget of 50 executed tool calls per task.
 
-The skill is appended to the system prompt under `## Skill Knowledge`. An empty skill sends the official prompt unchanged.
+Because of these changes, scores are not comparable with the AppWorld leaderboard.
 
-The prompt's placeholders are filled the way AppWorld's own `react_code` agent fills them: the task instruction, the supervisor's name, email and phone, and `{{ app_descriptions }}` (the app list, read once from the AppWorld venv at startup; a venv that cannot produce it stops the run).
+The skill is appended to the system prompt under `## Skill Knowledge`. An empty skill adds nothing.
+
+The prompt's placeholders are filled the way AppWorld's own `react_code` agent fills them: the task instruction, the supervisor's name, email and phone, and `{{ app_descriptions }}` (the app list, read once from the AppWorld venv; a venv that cannot produce it stops the run).
+
+The few-shot prompt is AppWorld's, under the Apache License 2.0. Its licence text and a notice (source URL, commit, "copied unchanged") ship next to it in `skillopt/envs/appworld/prompts/` (`LICENSE`, `NOTICE`).
 
 ## Install
 
-AppWorld's dependencies conflict with SkillOpt's, so install AppWorld into its own virtual environment. SkillOpt starts `appworld serve environment` processes from that venv and talks to them over HTTP.
+AppWorld's dependencies conflict with SkillOpt's, so install AppWorld into its own virtual environment. SkillOpt starts AppWorld environment servers from that venv and talks to them over HTTP (see [Servers](#servers)).
 
 ```bash
 # 1. AppWorld in its own venv
@@ -66,11 +71,20 @@ python scripts/eval_only.py --config configs/appworld/qwen38_nothink_gated.yaml 
 | `qwen38_nothink_noslow.yaml` | off (meta skill stays on) | on |
 | `qwen38_nothink_accept_all.yaml` | written unconditionally | off (every candidate accepted; Best still tracked) |
 
-Each episode needs one AppWorld server, and `env.workers` sets how many run at once. Servers bind free ports in `[env.port_base, env.port_base + env.port_span)`. Give every SkillOpt process that runs at the same time its own range.
+Each episode needs one AppWorld server, and `env.workers` sets how many run at once. Servers bind free ports in `[env.port_base, env.port_base + env.port_span)`.
+
+### Servers
+
+- **What runs.** Each server is AppWorld's environment server app (`appworld.serve.environment:app`, the app `appworld serve environment` runs), started with uvicorn from the AppWorld venv. SkillOpt does not use the CLI because it always binds `0.0.0.0`, which would expose `/execute` (arbitrary code execution) on the network, and because it kills whatever process holds the requested port before binding.
+- **Loopback only.** Servers bind `127.0.0.1`. Requests to them never go through an HTTP proxy, whatever `http_proxy` says.
+- **Allowlisted environment.** A server executes model-written code, and AppWorld's safety guard is in-process, not an OS sandbox. So a server sees only `PATH`, `HOME`, `LANG`, `LC_*`, `TMPDIR`, `APPWORLD_ROOT`, `APPWORLD_CACHE` and `NO_PROXY`, never provider API keys.
+- **One world per task.** After a task is graded, `/close` releases its world before the server takes the next task. A server that fails `/close`, times out or dies is replaced.
+- **Ports.** A per-port lock file (in the system temp directory) is held for each server's lifetime, so SkillOpt processes whose port ranges overlap never share a port; separate ranges are not required. If a run is killed without cleanup (SIGKILL, OOM), the next run that claims the port stops the leftover server. SIGTERM and Ctrl-C stop all servers and drop queued tasks.
+- **Broken setups fail.** If a replacement server cannot start, the batch continues with one server fewer and fails once none is left. A batch in which at least 90% of tasks are infrastructure failures raises instead of being scored as zeros.
 
 ## How tasks are scored and what the optimizer sees
 
-- **Official interface only.** SkillOpt talks to AppWorld only through the `appworld serve environment` routes `/initialize` (with `load_ground_truth=False`), `/execute`, `/task_completed` and `/evaluate`.
+- **Official interface only.** SkillOpt talks to AppWorld only through the environment server routes `/initialize` (with `load_ground_truth=False`), `/execute`, `/task_completed`, `/evaluate` and `/close`.
   - `hard` is AppWorld's task goal completion: all of the task's tests pass.
   - `soft` is the fraction of tests that pass.
   - An episode that crashes on infrastructure is kept and counted as a failure.
@@ -80,21 +94,4 @@ Each episode needs one AppWorld server, and `env.workers` sets how many run at o
 
 ## Results
 
-These are single runs with Qwen3.8-27B (FP8) as both target and optimizer, thinking off, temperature 0.7. Training is 4 epochs × 3 steps (batch 40). Scores are test success rates on all 585 tasks.
-
-| Skill | slow update (Gated) | slow update (Force-accept) | slow update (turned off) | Accept Every Edit |
-|---|---|---|---|---|
-| No skill | 68.0% (398/585) | 68.0% (398/585) | 68.0% (398/585) | 68.0% (398/585) |
-| Best skill | 84.6% (495/585) | 86.7% (507/585) | 75.7% (443/585) | 86.5% (506/585) |
-| Last skill | 84.6% (495/585) | 86.3% (505/585) | 75.7% (443/585) | 87.5% (512/585) |
-
-Notes:
-
-- **Prompt and failure text.** These runs were made with an earlier version of this environment, which left `{{ app_descriptions }}` unfilled: the few-shot example showed that literal text where the app list should be. They also used `fail_reason_style: legacy`. This code fills the app list, and its default failure text is `checks`, so expect scores to differ.
-- **Code versions.** The Gated, turned-off and Accept-Every-Edit runs predate #408, and the Force-accept run includes #408 and #422.
-- **Ties.** Where Last equals Best, it is the same skill and was tested once.
-- **Infrastructure failures.** They count as failures. This affected 3 tasks in Accept Every Edit / Best.
-- **Noise and dev saturation.**
-  - Each cell is one run. Differences of a few points are within run-to-run variation; re-testing an identical skill moved 4B results by about ±2 points.
-  - The 57-task val split saturates at this model size: most candidates score 89–98%. The Best choice and gate decisions therefore hinge on one or two val tasks.
-  - The turned-off run reached 56/57 at step 3, after which only a perfect 57/57 could replace it under the strict `>` gate.
+Results for three executor / optimizer pairs (Qwen3.8-27B / Qwen3.8-27B, Qwen3.5-4B / Qwen3.5-4B and Qwen3.5-4B / Qwen3.8-27B) under the four slow-update settings are on [AppWorld Results](appworld-results.md).
