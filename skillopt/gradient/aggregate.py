@@ -34,6 +34,7 @@ def _tag_source_edits(patches: list[dict], prefix: str) -> list[dict]:
     """Attach temporary provenance IDs so merge decisions can be checked."""
     tagged = deepcopy(patches)
     for patch_index, patch in enumerate(tagged):
+        patch.pop(_DISCARDED_SOURCE_EDIT_IDS, None)
         for edit_index, edit in enumerate(get_payload_items(patch, "patch")):
             edit[_SOURCE_EDIT_IDS] = [f"{prefix}:{patch_index}:{edit_index}"]
     return tagged
@@ -64,24 +65,23 @@ def _validate_patch_merge(
 
     output_edits = get_payload_items(merged, "patch")
     carried: set[str] = set()
-    carried_ids: list[str] = []
     for edit in output_edits:
         ids = edit.get(_SOURCE_EDIT_IDS, [])
         if not isinstance(ids, list) or any(not isinstance(source_id, str) for source_id in ids):
             return "merged edits contain invalid source references"
+        if len(ids) != len(set(ids)):
+            return "merged edit contains duplicate source references"
+        for source_id in carried.intersection(ids):
+            if source_edits.get(source_id, {}).get("op") == "replace":
+                return f"source replacement {source_id} was carried by multiple edits"
         carried.update(ids)
-        carried_ids.extend(ids)
-    discarded = merged.get(_DISCARDED_SOURCE_EDIT_IDS)
+    discarded = merged.get(_DISCARDED_SOURCE_EDIT_IDS, [])
     if not isinstance(discarded, list) or any(not isinstance(source_id, str) for source_id in discarded):
         return "merge did not report intentionally discarded source edits"
     if len(discarded) != len(set(discarded)):
         return "merge reported duplicate discarded source references"
-    if (
-        len(carried_ids) != len(carried)
-        or carried.intersection(discarded)
-        or carried.union(discarded) != set(source_edits)
-    ):
-        return "merge did not account for every source edit exactly once"
+    if carried.intersection(discarded) or carried.union(discarded) != set(source_edits):
+        return "merge must account for every source edit as carried or discarded"
 
     result_skill = apply_patch(skill_content, {"edits": output_edits})
     for edit in output_edits:
@@ -123,6 +123,9 @@ def _merge_batch(
     update_mode: str,
     meta_skill_context: str = "",
     level: int = 1,
+    *,
+    provenance_failures: list[dict] | None = None,
+    group: str = "",
 ) -> dict:
     """Call optimizer LLM to merge a batch of patches into one."""
     patches_text = json.dumps(patches, ensure_ascii=False, indent=2)
@@ -152,6 +155,8 @@ def _merge_batch(
                 reason = _validate_patch_merge(skill_content, patches, merged)
                 if reason is not None:
                     provenance_failure = True
+                    if provenance_failures is not None:
+                        provenance_failures.append({"group": group, "level": level, "reason": reason})
                     warnings.warn(
                         f"Patch merge failed provenance validation ({reason}); using fallback",
                         stacklevel=2,
@@ -194,6 +199,7 @@ def _hierarchical_merge(
     label: str = "",
     workers: int = 16,
     meta_skill_context: str = "",
+    provenance_failures: list[dict] | None = None,
 ) -> dict:
     """Hierarchically merge N patches using the given system prompt.
 
@@ -215,6 +221,10 @@ def _hierarchical_merge(
         batches: list[tuple[int, list[dict]]] = []
         for i in range(0, len(current), batch_size):
             batch = current[i : i + batch_size]
+            if update_mode == "patch" and level > 1 and len(batch) > 1:
+                # A non-replacement can split into multiple edits. Give each
+                # fragment its own ID so the next merge accounts for all of them.
+                batch = _tag_source_edits(batch, f"{label}:{level}:{i}")
             batches.append((i, batch))
 
         if verbose:
@@ -244,6 +254,8 @@ def _hierarchical_merge(
                         update_mode,
                         meta_skill_context,
                         level,
+                        provenance_failures=provenance_failures,
+                        group=label,
                     ): idx
                     for idx, batch in to_merge
                 }
@@ -276,6 +288,7 @@ def merge_patches(
     workers: int = 16,
     update_mode: str = "patch",
     meta_skill_context: str = "",
+    provenance_failures: list[dict] | None = None,
 ) -> dict:
     """Failure-first hierarchical merge with support count tracking.
 
@@ -320,6 +333,7 @@ def merge_patches(
         label="failure",
         workers=workers,
         meta_skill_context=meta_skill_context,
+        provenance_failures=provenance_failures,
     )
 
     success_merged = _hierarchical_merge(
@@ -332,6 +346,7 @@ def merge_patches(
         label="success",
         workers=workers,
         meta_skill_context=meta_skill_context,
+        provenance_failures=provenance_failures,
     )
 
     f_edits = get_payload_items(failure_merged, update_mode)
@@ -345,6 +360,8 @@ def merge_patches(
         return _strip_source_metadata(success_merged) if update_mode == "patch" else success_merged
 
     combined_patches = [failure_merged, success_merged]
+    if update_mode == "patch":
+        combined_patches = _tag_source_edits(combined_patches, "final")
     combined_text = json.dumps(combined_patches, ensure_ascii=False, indent=2)
     if is_full_rewrite_minibatch_mode(update_mode):
         item_label = payload_label(update_mode)
@@ -387,6 +404,8 @@ def merge_patches(
                 reason = _validate_patch_merge(skill_content, combined_patches, final)
                 if reason is not None:
                     provenance_failure = True
+                    if provenance_failures is not None:
+                        provenance_failures.append({"group": "final", "reason": reason})
                     warnings.warn(
                         f"Final patch merge failed provenance validation ({reason}); using fallback",
                         stacklevel=2,

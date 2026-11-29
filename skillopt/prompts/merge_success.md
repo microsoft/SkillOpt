@@ -16,9 +16,11 @@ Merge guidelines:
 SOURCE EDIT PROVENANCE: Input edits may contain `_source_edit_ids`. For each
 output edit, include `_source_edit_ids` listing the input IDs whose changes it
 carries (use `[]` for a synthesized edit). List intentionally omitted IDs in
-top-level `_discarded_source_edit_ids`. Account for every input ID exactly
-once. Do not claim a replacement ID when its correction is absent from the
-resulting skill.
+top-level `_discarded_source_edit_ids` (optional when empty). Account for
+every input ID as carried or discarded, with no overlap. If you split a
+non-replacement edit, list its ID on each fragment. Carry a replacement ID
+on at most one output edit. Claim it only if the resulting skill preserves
+its correction.
 
 Respond ONLY with a valid JSON object:
 {

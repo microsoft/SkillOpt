@@ -1361,13 +1361,17 @@ class ReflACTTrainer:
 
                 # ③ AGGREGATE ──────────────────────────────────────────────
                 t_phase = time.time()
+                provenance_failures: list[dict] = []
                 merged_patch = merge_patches(
                     current_skill, all_failure_patches, all_success_patches,
                     batch_size=merge_bs, verbose=True,
                     workers=cfg["analyst_workers"],
                     update_mode=update_mode,
                     meta_skill_context=active_meta_skill,
+                    provenance_failures=provenance_failures,
                 )
+                if provenance_failures:
+                    step_rec["merge_provenance_failures"] = provenance_failures
                 with open(os.path.join(step_dir, "merged_patch.json"), "w") as f:
                     json.dump(merged_patch, f, ensure_ascii=False, indent=2)
 
