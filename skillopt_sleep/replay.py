@@ -191,10 +191,17 @@ def pairwise_aggregate_scores(
     base_pairs: List[Tuple[TaskRecord, ReplayResult]],
     cand_pairs: List[Tuple[TaskRecord, ReplayResult]],
 ) -> Tuple[Tuple[float, float], Tuple[float, float], int, int, float]:
-    """Compare baseline and candidate over the exact intersection of decidable task IDs.
+    """Compare baseline and candidate over comparable task IDs.
 
-    Tasks marked ``outcome == "inconclusive"`` (or missing) on either side are
-    excluded pairwise so budget exhaustion or infra failures never bias one side.
+    Pairwise exclusion (excluding a task from both baseline and candidate) is
+    strictly limited to environmental/harness limits that the candidate could
+    not produce:
+    - ``outcome == "inconclusive"`` on BOTH sides, or
+    - ``inconclusive_reason in {"budget_exhausted", "fixture_failure"}`` on either side.
+
+    A candidate-only timeout, infra crash, or runner-inconclusive result where
+    the baseline was decidable is NOT excluded pairwise; the candidate is scored
+    with its result (hard=0.0, soft=0.0) so candidate failures are not dropped.
     Returns ``((base_hard, base_soft), (cand_hard, cand_soft), n_decidable, n_total, coverage)``.
     """
     all_ids = list(dict.fromkeys([t.id for t, _r in base_pairs] + [t.id for t, _r in cand_pairs]))
@@ -204,15 +211,30 @@ def pairwise_aggregate_scores(
 
     base_by_id = {t.id: r for t, r in base_pairs}
     cand_by_id = {t.id: r for t, r in cand_pairs}
-    shared_ids = [
-        tid for tid in all_ids
-        if base_by_id.get(tid) is not None
-        and cand_by_id.get(tid) is not None
-        and getattr(base_by_id[tid], "outcome", "") != "inconclusive"
-        and getattr(cand_by_id[tid], "outcome", "") != "inconclusive"
-    ]
+    env_reasons = {"budget_exhausted", "fixture_failure"}
+
+    shared_ids: List[str] = []
+    both_decidable_ids: List[str] = []
+    for tid in all_ids:
+        b_r = base_by_id.get(tid)
+        c_r = cand_by_id.get(tid)
+        if b_r is None or c_r is None:
+            continue
+        b_inc = getattr(b_r, "outcome", "") == "inconclusive"
+        c_inc = getattr(c_r, "outcome", "") == "inconclusive"
+        b_reason = str(getattr(b_r, "inconclusive_reason", "") or "")
+        c_reason = str(getattr(c_r, "inconclusive_reason", "") or "")
+
+        # Exclude pairwise only if both are inconclusive or either is an env/harness limit
+        if (b_inc and c_inc) or (b_reason in env_reasons) or (c_reason in env_reasons):
+            continue
+
+        shared_ids.append(tid)
+        if not b_inc and not c_inc:
+            both_decidable_ids.append(tid)
+
     n_decidable = len(shared_ids)
-    coverage = n_decidable / n_total
+    coverage = len(both_decidable_ids) / n_total if n_total > 0 else 1.0
     if n_decidable == 0:
         return (0.0, 0.0), (0.0, 0.0), 0, n_total, coverage
 

@@ -529,16 +529,21 @@ def _render_report_md(report: SleepReport, cfg: SleepConfig) -> str:
         for g in report.skill_groups:
             name = _markdown_table_text(g.skill_name or "_(no skill name)_")
             if g.status == "consolidated":
-                decision = "accepted" if g.accepted else "rejected"
-                scores = f"{g.baseline_score:.3f} → {g.candidate_score:.3f}"
-                if g.gate_action == "reject_unverified":
-                    # This is the one score the gate explicitly refuses to
-                    # trust: it was measured on the same tasks the edits came
-                    # from, which is how a reward hack reaches 1.000. Printing
-                    # it bare reads as an improvement that was rejected for no
-                    # reason, so say why the number does not count.
-                    scores += " (unvalidated)"
-                edits = f"{g.n_applied_edits} applied / {g.n_rejected_edits} rejected"
+                if g.gate_action == "abstain_inconclusive":
+                    decision = "abstained"
+                    scores = "not measured"
+                    edits = f"{g.n_applied_edits} applied / {g.n_rejected_edits} rejected"
+                else:
+                    decision = "accepted" if g.accepted else "rejected"
+                    scores = f"{g.baseline_score:.3f} → {g.candidate_score:.3f}"
+                    if g.gate_action == "reject_unverified":
+                        # This is the one score the gate explicitly refuses to
+                        # trust: it was measured on the same tasks the edits came
+                        # from, which is how a reward hack reaches 1.000. Printing
+                        # it bare reads as an improvement that was rejected for no
+                        # reason, so say why the number does not count.
+                        scores += " (unvalidated)"
+                    edits = f"{g.n_applied_edits} applied / {g.n_rejected_edits} rejected"
             else:
                 # skipped and failed groups never reached the gate; showing a
                 # 0.000 score for them would read as a measured result.
@@ -1122,7 +1127,9 @@ def run_sleep_cycle(
                     night=night,
                     budget_exhausted=budget_exhausted,
                     min_decidable_coverage=float(
-                        cfg.get("agentic_min_coverage", 0.5) or 0.5
+                        cfg.get("agentic_min_coverage", 0.5)
+                        if cfg.get("agentic_min_coverage") is not None
+                        else 0.5
                     ),
                 )
             except CursorBackendError:

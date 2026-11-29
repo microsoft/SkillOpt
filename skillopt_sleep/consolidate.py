@@ -70,6 +70,8 @@ class ConsolidationResult:
     gate_trials: List[dict] = field(default_factory=list)
     # Steps that never started because the caller's token budget was spent.
     budget_skipped: List[str] = field(default_factory=list)
+    # Edits where evaluation was abstained due to inconclusive replays / coverage floor
+    abstained_edits: List[EditRecord] = field(default_factory=list)
 
 
 def _split(tasks: List[TaskRecord]) -> Tuple[List[TaskRecord], List[TaskRecord], bool]:
@@ -195,7 +197,12 @@ def _task_deltas(
 
         base_inc = getattr(baseline, "outcome", "") == "inconclusive"
         cand_inc = getattr(candidate, "outcome", "") == "inconclusive"
-        if base_inc or cand_inc:
+        b_reason = str(getattr(baseline, "inconclusive_reason", "") or "")
+        c_reason = str(getattr(candidate, "inconclusive_reason", "") or "")
+        env_reasons = {"budget_exhausted", "fixture_failure"}
+
+        # Exclude pairwise only if both are inconclusive or either is an env/harness limit
+        if (base_inc and cand_inc) or (b_reason in env_reasons) or (c_reason in env_reasons):
             b_val = None if base_inc else _finite_score(
                 select_gate_score(baseline.hard, baseline.soft, metric, mixed_weight)
             )
@@ -208,6 +215,35 @@ def _task_deltas(
                 "baseline_score": b_val,
                 "candidate_score": c_val,
                 "status": "inconclusive",
+                "scores_are_finite": True,
+            })
+            continue
+
+        if not base_inc and cand_inc:
+            # Candidate caused a timeout, infra crash or runner failure on a task
+            # that baseline decided. This is a candidate regression.
+            baseline_score = select_gate_score(baseline.hard, baseline.soft, metric, mixed_weight)
+            candidate_score = select_gate_score(candidate.hard, candidate.soft, metric, mixed_weight)
+            out.append({
+                "task_id": task.id,
+                "tags": list(task.tags or []),
+                "baseline_score": _finite_score(baseline_score),
+                "candidate_score": _finite_score(candidate_score),
+                "status": "regressed",
+                "scores_are_finite": True,
+            })
+            continue
+
+        if base_inc and not cand_inc:
+            baseline_score = select_gate_score(baseline.hard, baseline.soft, metric, mixed_weight)
+            candidate_score = select_gate_score(candidate.hard, candidate.soft, metric, mixed_weight)
+            status = "improved" if candidate_score > baseline_score else "unchanged"
+            out.append({
+                "task_id": task.id,
+                "tags": list(task.tags or []),
+                "baseline_score": _finite_score(baseline_score),
+                "candidate_score": _finite_score(candidate_score),
+                "status": status,
                 "scores_are_finite": True,
             })
             continue
@@ -339,6 +375,7 @@ def consolidate(
     cand_skill, cand_memory = skill, memory
     all_applied: List[EditRecord] = []
     all_rejected: List[EditRecord] = []
+    all_abstained: List[EditRecord] = []
     all_unmatched: List[EditRecord] = []
     gate_trials: List[dict] = []
     current_pairs = base_pairs
@@ -349,7 +386,7 @@ def consolidate(
 
     def _gate_apply(doc: str, edits: List[EditRecord], which: str) -> str:
         nonlocal cand_skill, cand_memory, base_score, current_pairs
-        nonlocal all_applied, all_rejected
+        nonlocal all_applied, all_rejected, all_abstained
         if ev is not None:
             ev.log("reflect", "edits_returned", target=which,
                    n_edits=len(edits), edits=_edits_payload(edits))
@@ -400,26 +437,36 @@ def consolidate(
             "blocked_by_regression": blocked_by_regression,
             "task_deltas": task_deltas,
         }
-        if below_floor or _has_inconclusive(current_pairs) or _has_inconclusive(pairs):
+        has_inc = below_floor or _has_inconclusive(current_pairs) or _has_inconclusive(pairs)
+        if has_inc:
             trial_record["abstained_inconclusive"] = below_floor
             trial_record["decidable_coverage"] = coverage
             trial_record["n_decidable"] = n_decidable
         gate_trials.append(trial_record)
         if ev is not None:
+            extra_ev = {}
+            if has_inc:
+                extra_ev = {
+                    "abstained_inconclusive": below_floor,
+                    "decidable_coverage": coverage,
+                    "n_decidable": n_decidable,
+                }
             ev.log("gate", "trial", target=which, mode="gated",
                    baseline_score=trial_base_score, cand_hard=h, cand_soft=s,
                    cand_score=cand_score, accepted=improved,
                    blocked_by_regression=blocked_by_regression,
-                   abstained_inconclusive=below_floor,
-                   decidable_coverage=coverage,
                    task_deltas=task_deltas,
-                   n_edits=len(applied))
+                   n_edits=len(applied),
+                   **extra_ev)
         if improved:
             base_score = cand_score
             current_pairs = pairs
             all_applied.extend(applied)
             return new_doc
-        all_rejected.extend(applied)
+        if below_floor:
+            all_abstained.extend(applied)
+        else:
+            all_rejected.extend(applied)
         return doc
 
     if evolve_skill and not _budget_spent("skill edits"):
@@ -578,9 +625,15 @@ def consolidate(
         # consistent by moving those tentative edits into the rejected set as well.
         if not accepted and all_applied:
             for edit in all_applied:
-                if edit not in all_rejected:
-                    all_rejected.append(edit)
+                if abstain_inconclusive:
+                    if edit not in all_abstained:
+                        all_abstained.append(edit)
+                else:
+                    if edit not in all_rejected:
+                        all_rejected.append(edit)
             all_applied = []
+        if not accepted and all_abstained and not all_rejected and action == "reject":
+            action = "abstain_inconclusive"
         final_trial_record: dict = {
             "target": "final",
             "baseline_score": _finite_score(base_gate_score),
@@ -639,4 +692,5 @@ def consolidate(
         call_error=getattr(backend, "last_call_error", "") or "",
         holdout_leaked=holdout_leaked,
         budget_skipped=budget_skipped,
+        abstained_edits=all_abstained,
     )

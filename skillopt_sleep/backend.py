@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import warnings
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
@@ -2846,6 +2847,22 @@ def build_backend(
             azure_endpoint=azure_endpoint,
             project_dir=project_dir,
             **extra,
+        )
+
+    agentic_names = {"agentic", "agentic_replay", "agentic-replay"}
+    if (backend or "").strip().lower() in agentic_names:
+        warnings.warn(
+            "backend='agentic' cannot execute live agent CLI runs directly without an agent_runner. "
+            "Use 'agentic_replay=True' with a supported backend instead.",
+            UserWarning,
+            stacklevel=2,
+        )
+    if (target_backend or "").strip().lower() in agentic_names:
+        warnings.warn(
+            "target_backend='agentic' in a DualBackend bypasses replay_agentic_task and scores tasks as fail. "
+            "Use 'agentic_replay=True' with a supported target backend instead.",
+            UserWarning,
+            stacklevel=2,
         )
 
     has_split = any([optimizer_backend, optimizer_model, target_backend, target_model])

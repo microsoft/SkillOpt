@@ -7,6 +7,10 @@ All notable changes to SkillOpt are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
+- **SkillOpt-Sleep agentic replay scaffold and three-valued outcome protocol** (Refs #155):
+  - Added `AgenticReplayBackend` with three-valued outcome tracking (`pass`, `fail`, `inconclusive`), typed reason codes (`timeout`, `infra`, `budget_exhausted`, `fixture_failure`, `insufficient_evidence`), unified diff capture, and a pairwise gate that excludes environmental causes (`budget_exhausted`, `fixture_failure`, or inconclusive on both sides) while counting candidate-caused regressions and timeouts.
+  - Added `AgenticWorkspace` disposable scratch copy lifecycle with an isolated bare harness git repository outside the diffed tree, sanitized environment allowlist, and git filter-driver execution prevention via `ls-tree` + `cat-file` plumbing materialization. Requires git ≥ 2.25.
+  - Added nine opt-in configuration keys: `agentic_replay` (strict boolean opt-in; disabled by default), `agentic_max_turns` (turn cap per replay, default 10), `agentic_max_tokens` (cumulative token budget, default unlimited), `agentic_timeout_sec` (wall-clock timeout in seconds, default 60.0), `agentic_max_replays` (per-run budget cap, default 5), `agentic_isolate_env` (allowlist environment + isolated empty config dirs, default True), `agentic_min_actions` (decidable action floor, default 1), `agentic_fixture_root` (required root to resolve directory fixtures), and `agentic_min_coverage` (minimum pairwise decidable fraction for gate, default 0.5).
 - **OfficeQA Parallel Search MCP** as an opt-in `env.search_mode=parallel`
   provider for `openai_chat`/`qwen_chat`. The default stays `offline` and no
   config selects Parallel automatically. Selecting it sends the generated

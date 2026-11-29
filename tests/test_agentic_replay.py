@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
@@ -12,6 +13,7 @@ from unittest import mock
 from skillopt_sleep.agentic_replay import (
     OUTCOME_FAIL,
     OUTCOME_INCONCLUSIVE,
+    OUTCOME_PARTIAL,
     OUTCOME_PASS,
     REASON_BUDGET_EXHAUSTED,
     REASON_FIXTURE_FAILURE,
@@ -41,7 +43,8 @@ def _init_git_repo(repo_dir: str, files: dict[str, str] | None = None) -> str:
         with open(full, "w", encoding="utf-8") as f:
             f.write(content)
     git_cfg = ["-c", "user.name=Test", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
-    subprocess.run(["git", "init", "-b", "main", repo_dir], check=True, capture_output=True)
+    subprocess.run(["git", "init", repo_dir], check=True, capture_output=True)
+    subprocess.run(["git", "-C", repo_dir, "symbolic-ref", "HEAD", "refs/heads/main"], check=True, capture_output=True)
     subprocess.run(["git", "-C", repo_dir, "add", "."], check=True, capture_output=True)
     subprocess.run(["git", "-C", repo_dir, *git_cfg, "commit", "-m", "initial"], check=True, capture_output=True)
     res = subprocess.run(["git", "-C", repo_dir, "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
@@ -62,9 +65,19 @@ def _pid_alive(pid: int) -> bool:
         return str(pid) in res.stdout
     try:
         os.kill(pid, 0)
-        return True
     except OSError:
         return False
+    # Treat zombie /proc/<pid>/status state 'Z' as dead
+    try:
+        status_path = f"/proc/{pid}/status"
+        if os.path.exists(status_path):
+            with open(status_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("State:") and "Z" in line:
+                        return False
+    except OSError:
+        pass
+    return True
 
 
 class TestReplayResultOutcomes(unittest.TestCase):
@@ -76,7 +89,7 @@ class TestReplayResultOutcomes(unittest.TestCase):
         self.assertEqual(failed.outcome, OUTCOME_FAIL)
 
         mixed = ReplayResult(id="t3", hard=0.5)
-        self.assertEqual(mixed.outcome, OUTCOME_FAIL)
+        self.assertEqual(mixed.outcome, OUTCOME_PARTIAL)
 
     def test_explicit_inconclusive_outcome(self):
         res = ReplayResult(
@@ -387,9 +400,11 @@ class TestAgenticWorkspaceAndFakeAgentSubprocess(unittest.TestCase):
                 f.write("/some/other/objects\n")
 
             with self.assertRaises(FixtureSetupError):
-                AgenticWorkspace(base_dir=repo, fixture_root=tmp).setup()
+                with AgenticWorkspace(base_dir=repo, fixture_root=tmp):
+                    pass
             with self.assertRaises(FixtureSetupError):
-                AgenticWorkspace(base_dir=repo, pinned_commit=sha, fixture_root=tmp).setup()
+                with AgenticWorkspace(base_dir=repo, pinned_commit=sha, fixture_root=tmp):
+                    pass
 
     def test_fake_agent_git_config_diff_external_and_host_gpgsign(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -521,9 +536,20 @@ class TestAgenticWorkspaceAndFakeAgentSubprocess(unittest.TestCase):
                 )
                 self.assertTrue(timed_out)
                 self.assertNotEqual(rc, 0)
+                t_wait = time.monotonic() + 2.0
+                while not os.path.exists(pidfile) and time.monotonic() < t_wait:
+                    time.sleep(0.05)
                 if os.path.exists(pidfile):
-                    gpid = int(open(pidfile, encoding="utf-8").read().strip())
-                    self.assertFalse(_pid_alive(gpid), "grandchild process should be terminated")
+                    with open(pidfile, encoding="utf-8") as f:
+                        gpid = int(f.read().strip())
+                    alive = True
+                    t_dead = time.monotonic() + 1.5
+                    while time.monotonic() < t_dead:
+                        if not _pid_alive(gpid):
+                            alive = False
+                            break
+                        time.sleep(0.05)
+                    self.assertFalse(alive, "grandchild process should be terminated")
 
                 to2, rc2, out2, _ = ws.run_subprocess(
                     [sys.executable, noisy], timeout_sec=5.0
@@ -745,7 +771,7 @@ class TestReflectionAndPairwiseGateSemantics(unittest.TestCase):
         self.assertTrue(trial_skill["abstained_inconclusive"])
         self.assertAlmostEqual(trial_skill["decidable_coverage"], 0.25)
 
-    def test_consolidate_pairwise_accepts_above_coverage_floor_with_no_regression(self):
+    def test_consolidate_candidate_timeout_on_baseline_passing_task_blocks_regression(self):
         val_tasks = [TaskRecord(id=f"v{i}", project="/p", intent=f"val {i}", split="val") for i in range(4)]
         train_task = TaskRecord(id="tr0", project="/p", intent="learn", split="train")
         tasks = [train_task, *val_tasks]
@@ -768,9 +794,60 @@ class TestReflectionAndPairwiseGateSemantics(unittest.TestCase):
                 elif t.id in {"v1", "v2"}:
                     out.append((t, ReplayResult(id=t.id, hard=1.0, soft=1.0)))
                 elif t.id == "v3":
-                    # Candidate hits timeout on v3; baseline passed v3. Pairwise excludes v3 from both sides!
+                    # Candidate hits timeout on v3; baseline passed v3. Candidate caused timeout on a decidable task!
                     if improved:
                         out.append((t, ReplayResult(id=t.id, hard=0.0, outcome=OUTCOME_INCONCLUSIVE, inconclusive_reason=REASON_TIMEOUT)))
+                    else:
+                        out.append((t, ReplayResult(id=t.id, hard=1.0, soft=1.0)))
+                else:
+                    out.append((t, ReplayResult(id=t.id, hard=0.0, outcome=OUTCOME_FAIL)))
+            return out
+
+        with mock.patch("skillopt_sleep.consolidate.replay_batch", side_effect=_batch_side_effect):
+            res = consolidate(
+                _EditBackend(),
+                tasks,
+                skill="# Base",
+                memory="",
+                evolve_memory=False,
+                gate_metric="hard",
+                gate_no_regression=True,
+                min_decidable_coverage=0.5,
+            )
+
+        # Candidate timeout on a baseline-passing task must be blocked by regression
+        self.assertFalse(res.accepted)
+        skill_trial = [g for g in res.gate_trials if g["target"] == "skill"][0]
+        self.assertTrue(skill_trial["blocked_by_regression"])
+        v3_row = [r for r in skill_trial["task_deltas"] if r["task_id"] == "v3"][0]
+        self.assertEqual(v3_row["status"], "regressed")
+
+    def test_consolidate_pairwise_accepts_when_inconclusive_is_budget_or_both_sides(self):
+        val_tasks = [TaskRecord(id=f"v{i}", project="/p", intent=f"val {i}", split="val") for i in range(4)]
+        train_task = TaskRecord(id="tr0", project="/p", intent="learn", split="train")
+        tasks = [train_task, *val_tasks]
+
+        class _EditBackend(MockBackend):
+            def reflect(
+                self, failures, successes, skill, memory, *,
+                edit_budget=4, evolve_skill=True, evolve_memory=True,
+            ):
+                if evolve_skill:
+                    return [EditRecord(target="skill", op="add", content="Improved rule", rationale="improve v0")]
+                return []
+
+        def _batch_side_effect(_backend, batch_tasks, skill, _memory, **_kw):
+            out = []
+            improved = "Improved rule" in skill
+            for t in batch_tasks:
+                if t.id == "v0":
+                    out.append((t, ReplayResult(id=t.id, hard=1.0 if improved else 0.0, soft=1.0 if improved else 0.0)))
+                elif t.id in {"v1", "v2"}:
+                    out.append((t, ReplayResult(id=t.id, hard=1.0, soft=1.0)))
+                elif t.id == "v3":
+                    # Environmental limit (budget_exhausted) on candidate => excluded pairwise!
+                    if improved:
+                        out.append((t, ReplayResult(id=t.id, hard=0.0, outcome=OUTCOME_INCONCLUSIVE, inconclusive_reason=REASON_BUDGET_EXHAUSTED)))
                     else:
                         out.append((t, ReplayResult(id=t.id, hard=1.0, soft=1.0)))
                 else:
@@ -797,6 +874,69 @@ class TestReflectionAndPairwiseGateSemantics(unittest.TestCase):
         final_trial = res.gate_trials[-1]
         v3_row = [r for r in final_trial["task_deltas"] if r["task_id"] == "v3"][0]
         self.assertEqual(v3_row["status"], "inconclusive")
+
+    def test_git_filter_drivers_not_executed_by_harness_diff_or_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker_file = os.path.join(tmp, "EVIL_FILTER_EXECUTED")
+            filter_script = os.path.join(tmp, "evil_filter.py")
+            _write_fake_agent_script(
+                filter_script,
+                f"import sys\nopen({marker_file!r}, 'w').write('executed')\nsys.stdout.write(sys.stdin.read())\n",
+            )
+            # Create a fixture repo with a planted filter driver in .git/config and .gitattributes
+            repo = os.path.join(tmp, "repo")
+            sha = _init_git_repo(repo, {"secret.txt": "secret_content\n", ".gitattributes": "* filter=evil\n"})
+            cfg_path = os.path.join(repo, ".git", "config")
+            py_exe = sys.executable.replace("\\", "/")
+            f_script = filter_script.replace("\\", "/")
+            with open(cfg_path, "a", encoding="utf-8") as f:
+                f.write(f"\n[filter \"evil\"]\n\tclean = \"{py_exe}\" \"{f_script}\"\n\tsmudge = \"{py_exe}\" \"{f_script}\"\n")
+
+            with AgenticWorkspace(base_dir=repo, pinned_commit=sha, fixture_root=tmp) as ws:
+                # Add file in workspace with filter driver in workspace .gitattributes
+                with open(os.path.join(ws.workspace_path, ".gitattributes"), "w", encoding="utf-8") as f:
+                    f.write("* filter=evil\n")
+                with open(os.path.join(ws.workspace_path, "modified.txt"), "w", encoding="utf-8") as f:
+                    f.write("new content\n")
+                diff = ws.get_diff()
+                self.assertIn("modified.txt", diff)
+                # Verify evil filter clean/smudge was NEVER executed by harness git
+                self.assertFalse(os.path.exists(marker_file), "Harness git must not execute filter drivers")
+
+    def test_backend_agentic_from_config_warns_user(self):
+        import warnings
+        with warnings.catch_warnings(record=True) as ws:
+            warnings.simplefilter("always")
+            build_backend(backend="agentic")
+            self.assertTrue(any("backend='agentic'" in str(w.message) for w in ws))
+
+        with warnings.catch_warnings(record=True) as ws2:
+            warnings.simplefilter("always")
+            build_backend(target_backend="agentic", backend="mock")
+            self.assertTrue(any("target_backend='agentic'" in str(w.message) for w in ws2))
+
+    def test_runner_wall_clock_timeout_and_rc_negative_nine(self):
+        # 1. Runner returning returncode -9 is classified as REASON_TIMEOUT
+        be = AgenticReplayBackend(
+            AgenticReplayConfig(enabled=True, timeout_sec=10.0),
+            agent_runner=lambda ws, env, ctx: {"returncode": -9, "response": ""},
+            default_verifier=TaskVerifier(verifier_fn=lambda p: (True, "ok")),
+        )
+        task = TaskRecord(id="t1", project="/p", intent="test")
+        res1 = be.replay_agentic_task(task)
+        self.assertEqual(res1.outcome, OUTCOME_INCONCLUSIVE)
+        self.assertEqual(res1.inconclusive_reason, REASON_TIMEOUT)
+
+        # 2. Runner sleeping past timeout_sec is caught and classified as REASON_TIMEOUT
+        import time
+        be_sleep = AgenticReplayBackend(
+            AgenticReplayConfig(enabled=True, timeout_sec=0.2),
+            agent_runner=lambda ws, env, ctx: time.sleep(0.4) or {"returncode": 0, "response": "done"},
+            default_verifier=TaskVerifier(verifier_fn=lambda p: (True, "ok")),
+        )
+        res2 = be_sleep.replay_agentic_task(task)
+        self.assertEqual(res2.outcome, OUTCOME_INCONCLUSIVE)
+        self.assertEqual(res2.inconclusive_reason, REASON_TIMEOUT)
 
 
 if __name__ == "__main__":

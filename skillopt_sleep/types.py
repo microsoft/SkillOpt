@@ -8,6 +8,7 @@ external dependencies.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List
 
@@ -124,7 +125,12 @@ class ReplayResult:
 
     def __post_init__(self) -> None:
         if not self.outcome:
-            self.outcome = "pass" if self.hard >= 1.0 else "fail"
+            if self.hard >= 1.0:
+                self.outcome = "pass"
+            elif self.hard <= 0.0 and (self.soft <= 0.0 or not math.isfinite(self.soft)):
+                self.outcome = "fail"
+            else:
+                self.outcome = "partial"
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

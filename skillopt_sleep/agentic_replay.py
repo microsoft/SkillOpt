@@ -37,6 +37,7 @@ from skillopt_sleep.types import EditRecord, ReplayResult, TaskRecord
 # Outcomes
 OUTCOME_PASS = "pass"
 OUTCOME_FAIL = "fail"
+OUTCOME_PARTIAL = "partial"
 OUTCOME_INCONCLUSIVE = "inconclusive"
 
 # Typed inconclusive reasons
@@ -254,6 +255,8 @@ def _run_bounded_subprocess(
             proc.wait(timeout=2.0)
         except subprocess.TimeoutExpired:
             pass
+    finally:
+        _kill_process_tree(proc)
 
     if in_thread is not None:
         in_thread.join(timeout=1.0)
@@ -305,10 +308,18 @@ class AgenticWorkspace:
         self._harness_git_dir = os.path.join(self._root_dir, "harness.git")
         self._empty_hooks_dir = os.path.join(self._root_dir, "empty_hooks")
         self._empty_gitconfig = os.path.join(self._root_dir, "empty_gitconfig")
+        self._harness_meta_dir = os.path.join(self._root_dir, "harness_meta")
+        self._harness_home = os.path.join(self._harness_meta_dir, "home")
+        self._harness_xdg = os.path.join(self._harness_meta_dir, "xdg_config")
+        self._harness_gitconfig = os.path.join(self._harness_meta_dir, "harness_gitconfig")
         self._is_setup = False
 
     def __enter__(self) -> "AgenticWorkspace":
-        self.setup()
+        try:
+            self.setup()
+        except Exception:
+            self.cleanup()
+            raise
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
@@ -328,9 +339,13 @@ class AgenticWorkspace:
             self._prompt_dir,
             self._harness_git_dir,
             self._empty_hooks_dir,
+            self._harness_home,
+            self._harness_xdg,
         ):
             os.makedirs(d, exist_ok=True)
         with open(self._empty_gitconfig, "wb"):
+            pass
+        with open(self._harness_gitconfig, "wb"):
             pass
 
     def _allowlisted_env(self) -> Dict[str, str]:
@@ -378,6 +393,17 @@ class AgenticWorkspace:
             return self._allowlisted_env()
         return dict(os.environ)
 
+    def _harness_git_env(self) -> Dict[str, str]:
+        """Harness git runs under its own isolated HOME/XDG and global config."""
+        env = self._allowlisted_env()
+        env["HOME"] = self._harness_home
+        env["USERPROFILE"] = self._harness_home
+        env["XDG_CONFIG_HOME"] = self._harness_xdg
+        env["GIT_CONFIG_NOSYSTEM"] = "1"
+        env["GIT_CONFIG_GLOBAL"] = self._harness_gitconfig
+        env["GIT_CONFIG_SYSTEM"] = os.devnull
+        return env
+
     def _safe_git_prefix(self, git_dir: str, work_tree: Optional[str] = None) -> List[str]:
         cmd = [
             "git",
@@ -387,10 +413,13 @@ class AgenticWorkspace:
             cmd.append(f"--work-tree={work_tree}")
         cmd.extend([
             "-c", f"core.hooksPath={self._empty_hooks_dir}",
+            "-c", "core.attributesFile=/dev/null",
             "-c", "core.fsmonitor=",
             "-c", "diff.external=",
             "-c", "commit.gpgsign=false",
             "-c", "tag.gpgsign=false",
+            "-c", "filter.clean=",
+            "-c", "filter.smudge=",
         ])
         return cmd
 
@@ -405,17 +434,20 @@ class AgenticWorkspace:
         max_output_bytes: Optional[int] = None,
     ) -> Tuple[bytes, bool]:
         """Run harness-side git strictly under allowlisted env without repo config hooks."""
-        env = self._allowlisted_env()
+        env = self._harness_git_env()
         cmd = (
             self._safe_git_prefix(git_dir, work_tree)
             if git_dir is not None
             else [
                 "git",
                 "-c", f"core.hooksPath={self._empty_hooks_dir}",
+                "-c", "core.attributesFile=/dev/null",
                 "-c", "core.fsmonitor=",
                 "-c", "diff.external=",
                 "-c", "commit.gpgsign=false",
                 "-c", "tag.gpgsign=false",
+                "-c", "filter.clean=",
+                "-c", "filter.smudge=",
             ]
         )
         cmd.extend(args)
@@ -494,7 +526,12 @@ class AgenticWorkspace:
                 raise FixtureSetupError(f"Git alternates file is not allowed in fixture: {alt!r}")
 
     def _materialize_via_git_archive(self, source_dir: str, pinned_commit: str) -> None:
-        """Materialize ``pinned_commit`` from ``source_dir`` without copying any ``.git``."""
+        """Materialize ``pinned_commit`` from ``source_dir`` via ls-tree and cat-file.
+
+        Uses git plumbing commands (``ls-tree`` + ``cat-file``) directly against the
+        object store to extract pinned tree members. This guarantees that fixture-repo
+        or system smudge/clean filter drivers are never executed during materialization.
+        """
         if not re.fullmatch(r"[A-Za-z0-9._/@^{}~-]+", pinned_commit) or pinned_commit.startswith("-"):
             raise FixtureSetupError(f"Invalid pinned_commit reference: {pinned_commit!r}")
         self._check_source_repo_alternates(source_dir)
@@ -506,92 +543,63 @@ class AgenticWorkspace:
         if not re.fullmatch(r"[0-9a-fA-F]{7,64}", resolved_sha):
             raise FixtureSetupError(f"Unexpected commit resolution for {pinned_commit!r}")
 
-        archive_path = os.path.join(self._root_dir, "fixture_archive.tar")
-        env = self._allowlisted_env()
-        cmd = [
-            "git",
-            "-C", source_dir,
-            "-c", f"core.hooksPath={self._empty_hooks_dir}",
-            "-c", "core.fsmonitor=",
-            "-c", "commit.gpgsign=false",
-            "archive",
-            "--format=tar",
-            resolved_sha,
-        ]
-        try:
-            with open(archive_path, "wb") as out_f:
-                popen_kw: Dict[str, Any] = {
-                    "cwd": self._root_dir,
-                    "env": env,
-                    "stdin": subprocess.DEVNULL,
-                    "stdout": out_f,
-                    "stderr": subprocess.PIPE,
-                }
-                if os.name == "nt":
-                    popen_kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-                else:
-                    popen_kw["start_new_session"] = True
-                proc = subprocess.Popen(cmd, **popen_kw)
-                err_holder: List[Tuple[bytes, bool]] = []
-                err_t = threading.Thread(
-                    target=_read_stream_capped,
-                    args=(proc.stderr, self.max_output_bytes, err_holder),
-                    daemon=True,
-                )
-                err_t.start()
-                try:
-                    proc.wait(timeout=30.0)
-                except subprocess.TimeoutExpired as exc:
-                    _kill_process_tree(proc)
-                    err_t.join(timeout=1.0)
-                    raise FixtureSetupError("git archive timed out") from exc
-                err_t.join(timeout=1.0)
-                if proc.returncode != 0:
-                    err_b = err_holder[0][0] if err_holder else b""
-                    raise FixtureSetupError(
-                        f"git archive failed for {pinned_commit!r}: "
-                        f"{err_b.decode('utf-8', errors='replace').strip()}"
-                    )
+        tree_bytes, _ = self._run_harness_git([
+            "-C", source_dir, "ls-tree", "-r", "-z", resolved_sha,
+        ])
+        if not tree_bytes:
+            return
 
-            real_work = os.path.realpath(self.workspace_path)
-            with tarfile.open(archive_path, mode="r:") as tf:
-                safe_members: List[tarfile.TarInfo] = []
-                for member in tf.getmembers():
-                    if member.name in ("", ".") or member.name.startswith("./"):
-                        rel = member.name[2:] if member.name.startswith("./") else ""
-                    else:
-                        rel = member.name
-                    norm_parts = [p for p in rel.replace("\\", "/").split("/") if p]
-                    if not norm_parts:
-                        if member.isdir():
-                            continue
-                        raise FixtureSetupError("Unsafe empty archive member")
-                    if os.path.isabs(rel) or os.path.splitdrive(rel)[0] or ".." in norm_parts:
-                        raise FixtureSetupError(f"Archive path escape rejected: {member.name!r}")
-                    if ".git" in norm_parts:
-                        raise FixtureSetupError(f"Archive member inside .git rejected: {member.name!r}")
-                    if member.isdev() or member.isfifo() or member.ischr() or member.isblk():
-                        raise FixtureSetupError(f"Special device member rejected: {member.name!r}")
-                    dest_path = os.path.realpath(os.path.join(real_work, *norm_parts))
-                    if os.path.commonpath([real_work, dest_path]) != real_work:
-                        raise FixtureSetupError(f"Archive target escapes workspace: {member.name!r}")
-                    if member.issym() or member.islnk():
-                        link_base = real_work if member.islnk() else os.path.dirname(dest_path)
-                        link_target = os.path.realpath(os.path.join(link_base, member.linkname))
-                        if os.path.commonpath([real_work, link_target]) != real_work:
-                            raise FixtureSetupError(
-                                f"Archive link target escapes workspace: {member.linkname!r}"
-                            )
-                    safe_members.append(member)
-                tf.extractall(path=self.workspace_path, members=safe_members)
-        except (tarfile.TarError, OSError) as exc:
-            raise FixtureSetupError(f"Failed extracting archived fixture: {exc}") from exc
-        finally:
-            if os.path.exists(archive_path):
+        real_work = os.path.realpath(self.workspace_path)
+        records = tree_bytes.split(b"\0")
+        for rec in records:
+            if not rec:
+                continue
+            try:
+                meta, path_b = rec.split(b"\t", 1)
+                mode_b, obj_type_b, blob_sha_b = meta.split(b" ")
+            except ValueError as exc:
+                raise FixtureSetupError(f"Malformed ls-tree entry: {rec!r}") from exc
+
+            rel = path_b.decode("utf-8", errors="replace")
+            norm_parts = [p for p in rel.replace("\\", "/").split("/") if p]
+            if not norm_parts:
+                continue
+            if os.path.isabs(rel) or os.path.splitdrive(rel)[0] or ".." in norm_parts:
+                raise FixtureSetupError(f"Archive path escape rejected: {rel!r}")
+            if ".git" in norm_parts:
+                raise FixtureSetupError(f"Archive member inside .git rejected: {rel!r}")
+
+            dest_path = os.path.realpath(os.path.join(real_work, *norm_parts))
+            if os.path.commonpath([real_work, dest_path]) != real_work:
+                raise FixtureSetupError(f"Archive target escapes workspace: {rel!r}")
+
+            mode_str = mode_b.decode("ascii", errors="replace")
+            blob_sha = blob_sha_b.decode("ascii", errors="replace")
+
+            blob_content, _ = self._run_harness_git([
+                "-C", source_dir, "cat-file", "blob", blob_sha,
+            ])
+
+            os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+            if mode_str == "120000":  # Symlink
+                link_target_str = blob_content.decode("utf-8", errors="replace").strip()
+                link_base = os.path.dirname(dest_path)
+                full_target = os.path.realpath(os.path.join(link_base, link_target_str))
+                if os.path.commonpath([real_work, full_target]) != real_work:
+                    raise FixtureSetupError(f"Archive link target escapes workspace: {link_target_str!r}")
                 try:
-                    os.remove(archive_path)
+                    os.symlink(link_target_str, dest_path)
                 except OSError:
-                    pass
+                    with open(dest_path, "wb") as f:
+                        f.write(blob_content)
+            else:
+                with open(dest_path, "wb") as f:
+                    f.write(blob_content)
+                if mode_str == "100755":
+                    try:
+                        os.chmod(dest_path, 0o755)
+                    except OSError:
+                        pass
 
     def _copy_plain_fixture(self, source_dir: str) -> None:
         """Copy plain fixture files into ``workspace_path`` without copying ``.git``."""
@@ -1219,6 +1227,22 @@ class AgenticReplayBackend:
                     self.config.max_tokens > 0 and self.tokens_spent > self.config.max_tokens
                 )
 
+            runner_duration = time.monotonic() - t0
+            if self.config.timeout_sec > 0 and runner_duration > (self.config.timeout_sec + 0.1):
+                return ReplayResult(
+                    id=task.id,
+                    hard=0.0,
+                    soft=0.0,
+                    outcome=OUTCOME_INCONCLUSIVE,
+                    inconclusive_reason=REASON_TIMEOUT,
+                    fail_reason=(
+                        f"Agent runner wall-clock duration ({runner_duration:.2f}s) "
+                        f"exceeded timeout ({self.config.timeout_sec}s)"
+                    ),
+                    latency_ms=runner_duration * 1000.0,
+                    task_type="agentic",
+                )
+
             if runner_outcome == OUTCOME_INCONCLUSIVE:
                 return ReplayResult(
                     id=task.id,
@@ -1234,6 +1258,11 @@ class AgenticReplayBackend:
                 )
 
             if runner_rc != 0:
+                is_timeout = (
+                    runner_rc in (-9, 137, -15, 143)
+                    or ("timeout" in runner_fail_msg.lower())
+                )
+                inc_reason = REASON_TIMEOUT if is_timeout else REASON_INFRA
                 return ReplayResult(
                     id=task.id,
                     hard=0.0,
@@ -1241,7 +1270,7 @@ class AgenticReplayBackend:
                     response=response_text[:4000],
                     tokens=tokens_used_now,
                     outcome=OUTCOME_INCONCLUSIVE,
-                    inconclusive_reason=REASON_INFRA,
+                    inconclusive_reason=inc_reason,
                     fail_reason=runner_fail_msg or f"Agent process exited with code {runner_rc}",
                     latency_ms=(time.monotonic() - t0) * 1000.0,
                     task_type="agentic",
