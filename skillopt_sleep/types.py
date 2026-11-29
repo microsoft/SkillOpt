@@ -117,6 +117,7 @@ class ReplayResult:
     optimizer_feedback: str = ""
     judge_latency_ms: float = 0.0     # wall-clock for the judge evaluation
     judge_tokens: int = 0             # tokens consumed by judge call
+    judge_requests: int = 0           # real judge model calls made (0 for local/cached)
     judge_model: str = ""             # model identity used for evaluation
 
     def to_dict(self) -> Dict[str, Any]:

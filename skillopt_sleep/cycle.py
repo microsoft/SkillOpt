@@ -349,8 +349,8 @@ def _render_report_md(report: SleepReport, cfg: SleepConfig) -> str:
         f"{'enabled' if cfg.get('gate_no_regression', False) else 'disabled'}",
         f"- tokens used: {report.tokens_used}",
         (
-            f"- judge: {report.judge_requests} request(s), "
-            f"{report.judge_latency_ms:.1f}ms, {report.judge_tokens} tokens"
+            f"- judge (included in tokens used): {report.judge_requests} request(s), "
+            f"{report.judge_latency_ms:.1f}ms total across tasks, {report.judge_tokens} tokens"
             + (f" (model: `{_markdown_text(report.judge_model)}`)" if report.judge_model else "")
         ),
         "",
@@ -992,12 +992,15 @@ def run_sleep_cycle(
         final_memory = result.new_memory if result.accepted else memory
         test_pairs = replay_batch(backend, test_tasks, final_skill, final_memory)
         for _, r in test_pairs:
-            if r.judge_model and r.judge_model != "rule":
-                report.judge_requests += 1
+            report.judge_requests += r.judge_requests
             report.judge_latency_ms = round(report.judge_latency_ms + r.judge_latency_ms, 1)
             report.judge_tokens += r.judge_tokens
-            if not report.judge_model and r.judge_model:
-                report.judge_model = r.judge_model
+            if r.judge_model:
+                if not report.judge_model or (
+                    report.judge_model in {"rule", "local"}
+                    and r.judge_model not in {"rule", "local"}
+                ):
+                    report.judge_model = r.judge_model
         test_hard, test_soft = aggregate_scores(test_pairs)
         ev.log("test", "held_out_score", night=night,
                n_test=len(test_tasks),

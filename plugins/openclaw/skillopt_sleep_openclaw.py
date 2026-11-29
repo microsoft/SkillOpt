@@ -106,6 +106,10 @@ class OpenClawDeepSeekBackend(Backend):
     def tokens_used(self) -> int:
         return self._tokens
 
+    @property
+    def judge_model_name(self) -> str:
+        return self._judge_model
+
     # ── 1. attempt: produce a response given the task + skill + memory ──
     def attempt(self, task: TaskRecord, skill: str, memory: str) -> str:
         sys = (

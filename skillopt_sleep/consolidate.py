@@ -382,6 +382,8 @@ def consolidate(
                 sets = [multi_rollout(backend, t, cand_skill, cand_memory,
                                       k=rollouts_k, workers=1)
                         for t in train_tasks]
+            for rs in sets:
+                all_replays.extend(rs.attempts)
             edits = contrastive_reflect(
                 backend, sets, cand_skill, cand_memory,
                 edit_budget=edit_budget, target="skill",
@@ -533,10 +535,13 @@ def consolidate(
                n_rejected=len(all_rejected),
                n_unmatched=len(all_unmatched), night=night)
 
-    j_reqs = sum(1 for r in all_replays if r.judge_model and r.judge_model != "rule")
-    j_lat = sum(r.judge_latency_ms for r in all_replays)
+    j_reqs = sum(r.judge_requests for r in all_replays)
+    j_lat = round(sum(r.judge_latency_ms for r in all_replays), 1)
     j_tok = sum(r.judge_tokens for r in all_replays)
-    j_model = next((r.judge_model for r in all_replays if r.judge_model and r.judge_model != "rule"), "")
+    j_model = next(
+        (r.judge_model for r in all_replays if r.judge_model and r.judge_model not in {"rule", "local"}),
+        "",
+    )
     if not j_model:
         j_model = next((r.judge_model for r in all_replays if r.judge_model), "")
 
