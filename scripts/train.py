@@ -130,7 +130,7 @@ def get_adapter(cfg: dict):
 _BOOL = lambda x: x.lower() in ("true", "1", "yes")  # noqa: E731
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(args: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         description="SkillOpt: Executive Strategy for Self-Evolving Agent Skills",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -200,6 +200,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--minimax_api_key", type=str)
     p.add_argument("--minimax_model", type=str)
     p.add_argument("--minimax_temperature", type=float)
+    p.add_argument("--minimax_timeout_seconds", type=float)
     p.add_argument("--minimax_max_tokens", type=int)
     p.add_argument("--minimax_enable_thinking", type=_BOOL)
     p.add_argument("--openai_compatible_base_url", type=str)
@@ -270,6 +271,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--test_env_num", type=int)
     p.add_argument("--eval_test", type=_BOOL)
     p.add_argument("--use_gate", type=_BOOL)
+    p.add_argument("--gate_metric", type=str.lower, choices=["hard", "soft", "mixed"])
+    p.add_argument("--gate_mixed_weight", type=float)
+    p.add_argument("--use_semantic_density", type=_BOOL)
+    p.add_argument("--semantic_density_weight", type=float)
     p.add_argument("--max_steps", type=int)
     p.add_argument("--max_api_workers", type=int)
     p.add_argument("--analyst_workers", type=int)
@@ -287,8 +292,11 @@ def parse_args() -> argparse.Namespace:
                    ])
     p.add_argument("--use_slow_update", type=_BOOL)
     p.add_argument("--slow_update_samples", type=int)
+    p.add_argument("--slow_update_gate_with_selection", type=_BOOL)
     p.add_argument("--longitudinal_pair_policy", type=str,
                    choices=["mixed", "changed", "unchanged"])
+    p.add_argument("--longitudinal_traj_char_budget", type=int)
+    p.add_argument("--longitudinal_parse_retries", type=int)
     p.add_argument("--use_meta_skill", type=_BOOL)
     p.add_argument("--use_skill_aware_reflection", type=_BOOL)
     p.add_argument("--skill_aware_appendix_source", type=str,
@@ -315,7 +323,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--out_root", type=str)
     p.add_argument("--mode", type=str)
 
-    return p.parse_args()
+    return p.parse_args(args)
 
 
 # ── Retired CLI options ──────────────────────────────────────────────────────
@@ -442,6 +450,7 @@ _LEGACY_TO_STRUCTURED: dict[str, str] = {
     "minimax_api_key": "model.minimax_api_key",
     "minimax_model": "model.minimax_model",
     "minimax_temperature": "model.minimax_temperature",
+    "minimax_timeout_seconds": "model.minimax_timeout_seconds",
     "minimax_max_tokens": "model.minimax_max_tokens",
     "minimax_enable_thinking": "model.minimax_enable_thinking",
     "openai_compatible_base_url": "model.openai_compatible_base_url",
@@ -502,12 +511,19 @@ _LEGACY_TO_STRUCTURED: dict[str, str] = {
     "skill_update_mode": "optimizer.skill_update_mode",
     "use_slow_update": "optimizer.use_slow_update",
     "slow_update_samples": "optimizer.slow_update_samples",
+    "slow_update_gate_with_selection": "optimizer.slow_update_gate_with_selection",
     "longitudinal_pair_policy": "optimizer.longitudinal_pair_policy",
+    "longitudinal_traj_char_budget": "optimizer.longitudinal_traj_char_budget",
+    "longitudinal_parse_retries": "optimizer.longitudinal_parse_retries",
     "use_meta_skill": "optimizer.use_meta_skill",
     "use_skill_aware_reflection": "optimizer.use_skill_aware_reflection",
     "skill_aware_appendix_source": "optimizer.skill_aware_appendix_source",
     "skill_aware_consolidate_threshold": "optimizer.skill_aware_consolidate_threshold",
     "use_gate": "evaluation.use_gate",
+    "gate_metric": "evaluation.gate_metric",
+    "gate_mixed_weight": "evaluation.gate_mixed_weight",
+    "use_semantic_density": "evaluation.use_semantic_density",
+    "semantic_density_weight": "evaluation.semantic_density_weight",
     "sel_env_num": "evaluation.sel_env_num",
     "test_env_num": "evaluation.test_env_num",
     "eval_test": "evaluation.eval_test",

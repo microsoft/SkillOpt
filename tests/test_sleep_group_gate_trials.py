@@ -13,6 +13,7 @@ from skillopt_sleep.backend import Backend
 from skillopt_sleep.config import load_config
 from skillopt_sleep.consolidate import ConsolidationResult
 from skillopt_sleep.cycle import run_sleep_cycle
+from skillopt_sleep.evidence import read_events
 from skillopt_sleep.multi_skill import GroupConsolidation, skill_group_reports
 from skillopt_sleep.types import EditRecord, SkillGroupReport, TaskRecord
 
@@ -166,6 +167,27 @@ class TestGroupGateTrialCycle(unittest.TestCase):
         self.assertIn("### `pass-skill` held-out task changes", markdown)
         self.assertIn("task regression", markdown)
         self.assertIn("| `blocked-regress` |", markdown)
+
+    def test_group_reports_include_deferred_edit_ablation(self):
+        outcome, _, _, _ = self.run_cycle(gate_edit_ablation=True)
+        staging = Path(outcome.staging_dir)
+        events = read_events(str(staging / "evidence.jsonl"))
+        event = next(
+            event for event in events if event["event"] == "edit_ablation" and event["skill"] == "pass-skill"
+        )
+        self.assertTrue(event["rows"])
+        groups = {row.skill_name: row for row in outcome.report.skill_groups}
+        trial = next(trial for trial in groups["pass-skill"].gate_trials if trial["target"] == "skill")
+        self.assertEqual(trial.get("edit_ablation"), event["rows"])
+        self.assertFalse(any("edit_ablation" in trial for trial in groups["blocked-skill"].gate_trials))
+
+        expected = [group.to_dict() for group in outcome.report.skill_groups]
+        for filename in ("report.json", "diagnostics.json"):
+            self.assertEqual(strict_json(staging / filename)["skill_groups"], expected)
+        self.assertEqual(_report_payload(outcome.report, outcome)["skill_groups"], expected)
+        markdown = (staging / "report.md").read_text(encoding="utf-8")
+        _, group_markdown = markdown.split("### `pass-skill` held-out task changes", 1)
+        self.assertIn("\n##### Leave-one-out edit ablation\n", group_markdown)
 
     def test_trial_lists_are_independent_and_absent_results_have_no_trials(self):
         first, second = SkillGroupReport("first"), SkillGroupReport("second")

@@ -35,6 +35,55 @@ candidate; an absent numeric score aborts evaluation. Task-level changes are
 included in `report.md`, `report.json`, `diagnostics.json`, the CLI's `--json`
 output, and the evidence log.
 
+The optional `gate_edit_ablation` config key records, for each accepted edit,
+how the held-out score compares with and without it. It defaults to `false`.
+When set to `true`, each skill or memory candidate the night accepts is
+replayed on the same validation tasks once per edit, each time without that one
+edit. The result is an `edit_ablation` row per edit on that trial: the gate
+score with and without the edit, an `observed_change` of `higher_with_edit`,
+`no_change`, `lower_with_edit`, or `unmeasured`, the validation tasks whose
+score differs, and the edit's `source_task_ids` and `source_session_ids`.
+
+Read every row as an observed change on one replay, not a causal attribution.
+The "with" score is the replay that passed the gate, so it is selected for
+being high, while each "without" score is one further replay; rows therefore
+lean toward `higher_with_edit`. A nondeterministic backend or judge can move
+any row by noise, and where the response cache serves a replay, repeating the
+ablation returns the same result instead of a new sample. Leave-one-out also
+says nothing about interactions: two edits that are each redundant given the
+other both show `no_change`.
+
+The rows are report-only, and ablation runs last: after the final gate
+decision, the held-out test replay and every per-skill fan-out group. No
+decision reads the rows and no ablation replay can spend budget that a decision
+still needs, so the accepted edits and documents are the same with the key on
+or off. A candidate that the final decision rejects is not ablated. A candidate
+with one edit needs no extra replay, because the trial already compared the
+document with and without it; a candidate with N edits costs up to N validation
+replays. Those replays are ordinary model calls: their tokens are included in
+the report's `tokens used` and count toward `max_tokens_per_night`, which is
+checked before each of them. Replays that do not start leave their rows
+`unmeasured` and add one `edit ablation` entry to the budget note. With
+`gate_mode` set to `off` there is no validation replay to compare against, so
+the key has no effect. Rows are included in `report.md`, `report.json`,
+`diagnostics.json`, the CLI's `--json` output, and the evidence log; in
+multi-skill fan-out, each group's rows are in the evidence log.
+
+An ablation replay that fails does not fail the night, because every decision
+is already final when it runs. Its row is `unmeasured` with the error in its
+note, the ablation replays still to come in that consolidation do not start
+and say so in their notes, and a `gate` / `edit_ablation_failed` event is
+written to the evidence log. The night is staged as it would be with the key
+off. Errors that pause or stop the whole cycle (pending handoff calls, the
+Cursor backend's fail-closed errors, staging errors) still do.
+
+Ablation events are written after every decision, so in multi-skill fan-out
+they sit together at the end of the evidence log instead of next to their
+group's other events. Each `edit_ablation` and `edit_ablation_failed` event
+therefore carries `skill` (the fan-out group's skill name, empty for the
+night's aggregate run), `night`, and `trial_index` (the position of its trial
+among that run's gate trials).
+
 Rule-based heading checks are intentionally additive. `section_present` keeps
 its legacy strict behavior for existing task sets: an ATX heading cannot append
 text after the requested name. Use `section_contains` when a numbered,
@@ -187,6 +236,17 @@ sessions, including custom prompt templates. Ordinary user sessions that quote
 headings such as `## TASK` or `## CURRENT SKILL` remain eligible for harvesting.
 Legacy tool-replay sessions are recognized by their complete prompt structure.
 
+### Claude replay provenance
+
+Claude backend calls carry a `[skillopt-sleep:claude-engine:v1]` prefix, the
+same kind of marker as the Codex one above. The harvester drops a single-turn
+Claude session only when its prompt starts with that prefix, so engine-generated
+attempt, judge, reflection, miner, and tool sessions are excluded whatever
+prompt template produced them, including custom templates. An ordinary session
+that quotes an engine prompt, or the prefix itself, later in a message remains
+eligible for harvesting. Sessions written by releases that predate the prefix
+are still recognized only by the older fixed prompt markers.
+
 ### Configuration files
 
 Sleep reads `~/.skillopt-sleep/config.json`, falling back to `config.yaml` or
@@ -200,6 +260,24 @@ moving it to a machine with a different locale. Sleep does not rewrite it.
 An existing file that cannot be decoded, parsed, or read stops the command
 with a configuration error and exit code 2; it does not discard your settings
 and run with default budgets. Explicit CLI flags still override loaded values.
+
+#### Claude replay isolation
+
+The `claude` replay backend uses `--bare` when `ANTHROPIC_API_KEY` is set.
+Without an API key, including subscription/OAuth login, it uses `--safe-mode`
+only when the installed CLI advertises that option in a successful `--help`
+probe. The capability result is cached for that backend instance. A missing,
+failed or timed-out probe refuses replay; it never falls back to an unisolated
+call. Upgrade Claude Code, configure an API key or choose another backend if
+neither mode is available. SkillOpt does not inspect the user's Claude
+configuration or credentials to select a mode.
+
+Safe mode excludes user-level `CLAUDE.md`, skills, plugins, hooks and MCP
+customizations while preserving normal authentication and model selection.
+**Admin-managed (policy) settings still apply**; this is not an OS sandbox or a
+way to bypass organizational policy. The modes actually selected during each
+night appear in `diagnostics.json` (`claude_isolation_modes`) and report notes,
+including separate optimizer/target roles when configured.
 
 ### Harvest filters (environment)
 
@@ -427,6 +505,9 @@ skill and memory edit steps, before its final validation replay, before the
 held-out test replay, and before each per-skill fan-out group. Steps that did
 not start are listed in a note in `report.md`, for example
 `max_tokens_per_night reached (431870 of 400000 tokens); skipped: memory edits, final validation replay`.
+With `gate_edit_ablation` on, the ablation replays run after all of these
+steps, are checked against the budget one replay at a time, and count toward
+the same spend.
 
 When the final validation replay is skipped, the gate decides from the
 validation replay that already scored the same skill and memory: the baseline
@@ -486,8 +567,8 @@ This runs one additional consolidation per group (including a catch-all group wh
 hinted and unhinted evidence are mixed), so it multiplies backend calls and token
 use; configured dream rollouts and synthetic variants multiply the per-group work
 too. Each group inherits the configured edit budget, gate mode/metric,
-`gate_no_regression`, `dream_rollouts`, `dream_factor`, `recall_k`, and
-`evolve_skill`. Recalled archive tasks are restricted to that same skill hint;
+`gate_no_regression`, `gate_edit_ablation`, `dream_rollouts`, `dream_factor`,
+`recall_k`, and `evolve_skill`. Recalled archive tasks are restricted to that same skill hint;
 shared memory is read-only in fan-out runs. Setting `evolve_skill` to `false`
 therefore disables per-skill proposals as well as the managed skill proposal.
 
@@ -516,6 +597,11 @@ correctness signal; the validation gate still governs what ships.
 | `dream_rollouts` | `1` | Run each task K times → learn from the good-vs-bad contrast (contrastive reflection). |
 | `recall_k` | `0` | Associative recall — pull the K most-similar past tasks (from a persisted archive) into tonight's dream. |
 | `dream_factor` | `0` | Add N lightweight synthetic variants of each task. |
+
+Each of the K rollouts is a separate sample on both replay routes. A task whose
+rule judge requires a tool call takes the tool route; there the rollout index
+is forwarded as `sample_id`, so a backend without a real tool loop (Pi, Azure)
+is asked K times and no longer reuses its first answer for every rollout.
 
 The nightly cycle persists task split exposure separately from the capped recall
 archive. Once a task has entered training, re-mining it or a recorded derivative

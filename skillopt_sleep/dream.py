@@ -19,7 +19,11 @@ from __future__ import annotations
 import re
 from typing import Callable, List, Optional
 
-from skillopt_sleep.consolidate import ConsolidationResult, consolidate
+from skillopt_sleep.consolidate import (
+    ConsolidationResult,
+    consolidate,
+    task_content_key,
+)
 from skillopt_sleep.types import TaskRecord
 
 # ── synthetic augmentation ("dream up" variants of today's tasks) ─────────────
@@ -48,6 +52,7 @@ def dream_augment(real_tasks: List[TaskRecord], *, factor: int = 1) -> List[Task
                 judge=dict(t.judge), system=t.system,
                 tags=list(t.tags) + ["dream"], split="train",
                 origin="dream", derived_from=t.id,
+                source_sessions=list(t.source_sessions),
                 skill_hint=t.skill_hint,
             ))
     return out
@@ -69,6 +74,7 @@ def recall_similar(
     k: int,
     *,
     exclude_ids: Optional[set[str]] = None,
+    exclude_tasks: Optional[List[TaskRecord]] = None,
 ) -> List[TaskRecord]:
     """Return the ``k`` historical tasks most lexically similar to any of
     tonight's ``new_tasks`` (max Jaccard token overlap). Recalled tasks are
@@ -76,11 +82,15 @@ def recall_similar(
 
     Archived val/test tasks are never recalled, and ``exclude_ids`` blocks
     tonight's held-out ids (and their ``derived_from`` sources) from re-entering
-    the training pool.
+    the training pool. Ids alone are not enough: the archive is shared across
+    projects and ids hash the project with the intent, so ``exclude_tasks``
+    also blocks any archived task whose :func:`task_content_key` matches one of
+    the given (held-out) tasks.
     """
     if not history or k <= 0 or not new_tasks:
         return []
     blocked = set(exclude_ids or ())
+    blocked_keys = {task_content_key(t) for t in (exclude_tasks or ())}
     for t in new_tasks:
         blocked.add(t.id)
         if t.derived_from:
@@ -88,7 +98,7 @@ def recall_similar(
     new_tok = [_tokens(t.intent) for t in new_tasks]
     scored = []
     for h in history:
-        if h.id in blocked:
+        if h.id in blocked or task_content_key(h) in blocked_keys:
             continue
         if _normalize_split(h.split) in ("val", "test"):
             continue
@@ -109,6 +119,7 @@ def recall_similar(
             reference=h.reference, judge=dict(h.judge), system=h.system,
             tags=list(h.tags) + ["recall"], split="train", origin="real",
             derived_from=h.id,
+            source_sessions=list(h.source_sessions),
             skill_hint=h.skill_hint,
         ))
     return out
@@ -130,11 +141,14 @@ def dream_consolidate(
     gate_metric: str = "mixed",
     gate_mixed_weight: float = 0.5,
     gate_no_regression: bool = False,
+    gate_edit_ablation: bool = False,
     gate_mode: str = "on",
     evolve_skill: bool = True,
     evolve_memory: bool = True,
     night: int = 1,
     budget_exhausted: Optional[Callable[[], bool]] = None,
+    edit_ablation_queue: Optional[List[Callable[[], bool]]] = None,
+    skill_name: str = "",
 ) -> ConsolidationResult:
     """Recall similar past experience + dream synthetic variants, then run one
     gated consolidation epoch over the enlarged training pool.
@@ -143,19 +157,25 @@ def dream_consolidate(
     augmentation only enlarge the TRAIN split, so the val slice the gate scores
     on is never polluted. With ``recall_k=0`` and ``dream_rollouts=1`` (the
     defaults) this is exactly the previous single-shot ``consolidate``.
-    ``budget_exhausted`` is passed through to ``consolidate``.
+    ``budget_exhausted``, ``edit_ablation_queue`` and ``skill_name`` are passed
+    through to ``consolidate``.
     """
     train = [t for t in tasks if t.split == "train"]
     enlarged = list(tasks)
     if recall_k > 0 and history_tasks:
-        held_out_ids = {
-            t.id for t in tasks if _normalize_split(t.split) in ("val", "test")
-        }
+        # Block held-out tasks by id AND by content: the archive is shared
+        # across projects, so tonight's val task can be archived under another
+        # project's id.
+        held_out = [
+            t for t in tasks if _normalize_split(t.split) in ("val", "test")
+        ]
+        held_out_ids = {t.id for t in held_out}
         for t in tasks:
             if t.derived_from:
                 held_out_ids.add(t.derived_from)
         enlarged += recall_similar(
-            train, history_tasks, recall_k, exclude_ids=held_out_ids,
+            train, history_tasks, recall_k,
+            exclude_ids=held_out_ids, exclude_tasks=held_out,
         )
     if dream_factor > 0:
         seed = [t for t in enlarged if t.split == "train" and t.origin != "dream"]
@@ -164,8 +184,11 @@ def dream_consolidate(
         backend, enlarged, skill, memory,
         edit_budget=edit_budget, gate_metric=gate_metric,
         gate_mixed_weight=gate_mixed_weight,
-        gate_no_regression=gate_no_regression, gate_mode=gate_mode,
+        gate_no_regression=gate_no_regression,
+        gate_edit_ablation=gate_edit_ablation, gate_mode=gate_mode,
         rollouts_k=dream_rollouts, evolve_skill=evolve_skill,
         evolve_memory=evolve_memory, night=night,
         budget_exhausted=budget_exhausted,
+        edit_ablation_queue=edit_ablation_queue,
+        skill_name=skill_name,
     )

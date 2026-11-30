@@ -21,6 +21,7 @@ consolidation stage gates and stages.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import secrets
@@ -45,6 +46,52 @@ def skill_hash(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
 
 
+def accepts_sample_id(method: Any) -> bool:
+    """True when ``method`` can be called with a ``sample_id`` keyword.
+
+    Backends written before repeated rollouts existed may override
+    ``attempt`` or ``attempt_with_tools`` without that parameter. Callers use
+    this to keep calling such overrides with their original arguments.
+    """
+    import inspect
+
+    try:
+        params = inspect.signature(method).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        param.kind is param.VAR_KEYWORD
+        or (
+            param.name == "sample_id"
+            and param.kind in (param.POSITIONAL_OR_KEYWORD, param.KEYWORD_ONLY)
+        )
+        for param in params
+    )
+
+
+def call_attempt_with_tools(
+    backend: "Backend",
+    task: TaskRecord,
+    skill: str,
+    memory: str,
+    tools: List[str],
+    *,
+    sample_id: int = 0,
+) -> Tuple[str, List[str]]:
+    """Run the tool route, forwarding ``sample_id`` when the backend accepts it.
+
+    Sample zero keeps the historical four-argument call, so existing overrides
+    and cached gate re-scoring are unchanged. An override without a
+    ``sample_id`` parameter is also called with four arguments for every
+    sample; its repeated rollouts are whatever that override returns.
+    """
+    if sample_id and accepts_sample_id(backend.attempt_with_tools):
+        return backend.attempt_with_tools(
+            task, skill, memory, tools, sample_id=sample_id
+        )
+    return backend.attempt_with_tools(task, skill, memory, tools)
+
+
 # ── Backend protocol ──────────────────────────────────────────────────────────
 
 class Backend:
@@ -62,20 +109,34 @@ class Backend:
         raise NotImplementedError
 
     def attempt_with_tools(
-        self, task: TaskRecord, skill: str, memory: str, tools: List[str]
+        self,
+        task: TaskRecord,
+        skill: str,
+        memory: str,
+        tools: List[str],
+        sample_id: int = 0,
     ) -> Tuple[str, List[str]]:
         """Run the task while exposing real tools; return (response, tools_called).
 
         Default: no real tool loop — fall back to plain attempt and let the
         single-shot 'TOOL_CALL: <name>' marker convention surface intent. CLI
         backends override this to expose a genuinely callable tool.
+        ``sample_id`` is forwarded to ``attempt`` so repeated rollouts of a
+        tool task are separate attempts instead of repeats of sample zero.
         """
-        resp = self.attempt(task, skill, memory)
+        resp = self._attempt_sample(task, skill, memory, sample_id)
         called: List[str] = []
         for t in tools:
             if re.search(r"(?i)\btool_call\s*:\s*%s\b" % re.escape(t), resp):
                 called.append(t)
         return resp, called
+
+    def _attempt_sample(
+        self, task: TaskRecord, skill: str, memory: str, sample_id: int
+    ) -> str:
+        if sample_id and accepts_sample_id(self.attempt):
+            return self.attempt(task, skill, memory, sample_id=sample_id)
+        return self.attempt(task, skill, memory)
 
     def judge(self, task: TaskRecord, response: str) -> Tuple[float, float, str]:
         raise NotImplementedError
@@ -108,20 +169,27 @@ def _normalize(s: str) -> str:
 
 
 def exact_score(reference: str, response: str) -> float:
+    """1.0 if the normalized reference appears in the response as whole tokens.
+
+    Matching is on token boundaries, so "42" does not match "420".
+    """
     ref = _normalize(reference)
     resp = _normalize(response)
     if not ref:
         return 0.0
-    return 1.0 if ref in resp or resp == ref else 0.0
+    return 1.0 if f" {ref} " in f" {resp} " else 0.0
 
 
 def keyword_soft_score(reference: str, response: str) -> float:
-    """Fraction of reference tokens present in response (cheap rubric proxy)."""
+    """Fraction of reference tokens present in response (cheap rubric proxy).
+
+    A token counts only as a whole word, so "form" is not found in "information".
+    """
     ref_tokens = [t for t in _normalize(reference).split() if len(t) > 2]
     if not ref_tokens:
         return 0.0
-    resp = _normalize(response)
-    hit = sum(1 for t in set(ref_tokens) if t in resp)
+    resp_tokens = set(_normalize(response).split())
+    hit = sum(1 for t in set(ref_tokens) if t in resp_tokens)
     return hit / len(set(ref_tokens))
 
 
@@ -139,6 +207,8 @@ def _optimizer_feedback(task: TaskRecord, result: ReplayResult) -> str:
             task.judge,
             getattr(result, "response", ""),
             getattr(result, "tools_called", []),
+            # Replay measured tool calls for every tool task.
+            verified_tools=True,
         )
         return feedback
     feedback = getattr(result, "optimizer_feedback", "")
@@ -218,13 +288,13 @@ class MockBackend(Backend):
             return f"approximately {mangled} (format not applied)"
         return "(attempted, no checkable reference)"
 
-    def attempt_with_tools(self, task, skill, memory, tools):
+    def attempt_with_tools(self, task, skill, memory, tools, sample_id: int = 0):
         # Deterministic tool model: the mock "calls" a tool iff the skill+memory
         # contains an explicit instruction to use it (a learned rule mentioning
         # the tool name or "search"). The deficient skill says NOT to, so
         # baseline calls nothing; a learned "use ./search" rule flips it.
         ctx = ((skill or "") + "\n" + (memory or "")).lower()
-        resp = self.attempt(task, skill, memory)
+        resp = self._attempt_sample(task, skill, memory, sample_id)
         called = []
         for t in (tools or []):
             tl = t.lower()
@@ -293,14 +363,18 @@ class MockBackend(Backend):
 
 def _extract_json(raw: str, kind: str):
     """Pull the first JSON object/array out of a possibly chatty CLI reply."""
-    pat = r"\{.*\}" if kind == "object" else r"\[.*\]"
-    m = re.search(pat, raw or "", re.DOTALL)
-    if not m:
-        return None
-    try:
-        return json.loads(m.group(0))
-    except Exception:
-        return None
+    text = raw or ""
+    opener = "{" if kind == "object" else "["
+    decoder = json.JSONDecoder()
+    for idx, char in enumerate(text):
+        if char != opener:
+            continue
+        try:
+            value, _ = decoder.raw_decode(text, idx)
+        except (ValueError, RecursionError):
+            continue
+        return value
+    return None
 
 
 def _task_guardrail(pairs) -> str:
@@ -514,11 +588,19 @@ class CliBackend(Backend):
         raw = self._cached_call(key, prompt, max_tokens=200)
         obj = _extract_json(raw, "object")
         if isinstance(obj, dict):
+            raw_score = obj.get("score", 0.0)
             try:
-                soft = float(obj.get("score", 0.0))
-                return (1.0 if soft >= 0.8 else 0.0), soft, str(obj.get("reason", ""))[:200]
+                soft = float(raw_score)
             except (ValueError, TypeError):
-                pass
+                soft = None
+            # The judge prompt asks for a 0..1 score. json.loads accepts NaN and
+            # Infinity, and a model may answer on another scale (0-10, percent).
+            # Clamping would turn "8/10" into a perfect 1.0, so fail closed and
+            # name the problem instead of letting it move the gate.
+            if soft is not None and not isinstance(raw_score, bool):
+                if math.isfinite(soft) and 0.0 <= soft <= 1.0:
+                    return (1.0 if soft >= 0.8 else 0.0), soft, str(obj.get("reason", ""))[:200]
+                return 0.0, 0.0, f"judge-score-out-of-range: {str(raw_score)[:40]}"
         return 0.0, 0.0, "judge-parse-failed"
 
     def reflect(
@@ -802,6 +884,8 @@ class ClaudeCliBackend(CliBackend):
         # honors PATHEXT and returns the full claude.CMD path.
         import shutil as _shutil
         self.claude_path = _shutil.which(claude_path) or claude_path
+        self._safe_mode_supported: Optional[bool] = None
+        self.isolation_modes_used: set[str] = set()
 
     # Known CLI error prefixes that indicate auth or config failures.
     # When detected, we log a warning so the user doesn't mistake a
@@ -836,6 +920,37 @@ class ClaudeCliBackend(CliBackend):
                 self.last_call_error = combined[:500]
                 return
 
+    def _isolation_flag(self) -> str:
+        """Select an isolated mode; a failed capability probe never permits replay."""
+        if os.environ.get("ANTHROPIC_API_KEY", "").strip():
+            mode = "bare"
+        else:
+            if self._safe_mode_supported is None:
+                self._safe_mode_supported = False
+                try:
+                    with tempfile.TemporaryDirectory(prefix="skillopt_claude_help_") as cwd:
+                        help_result = subprocess.run(
+                            [self.claude_path, "--help"], capture_output=True, text=True,
+                            creationflags=_NO_WINDOW, timeout=min(self.timeout, 10), cwd=cwd,
+                        )
+                    self._safe_mode_supported = help_result.returncode == 0 and bool(
+                        re.search(r"(?m)^\s*--safe-mode(?:\s|$)", help_result.stdout or "")
+                    )
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            if not self._safe_mode_supported:
+                from skillopt_sleep.staging import StagingError
+
+                raise StagingError(
+                    "Claude replay refused: isolated measurement requires ANTHROPIC_API_KEY "
+                    "for --bare or a CLI advertising --safe-mode. Without either, user-level "
+                    "instructions and hooks may contaminate scores. Upgrade Claude Code, "
+                    "configure an API key, or choose another backend."
+                )
+            mode = "safe-mode"
+        self.isolation_modes_used.add(mode)
+        return "--" + mode
+
     def _call(self, prompt: str, *, max_tokens: int = 1024) -> str:
         # Run ISOLATED so the ambient Claude Code environment does not leak into
         # the optimizer/target call. Critically, the user's GLOBAL skills
@@ -843,16 +958,20 @@ class ClaudeCliBackend(CliBackend):
         # them explicitly — without this, reflect/attempt sometimes reply with a
         # list of the user's installed skills instead of doing the task.
         #   --bare                    skip hooks, LSP, plugins (minimal mode)
-        #                             Only safe with ANTHROPIC_API_KEY auth;
-        #                             breaks subscription-token auth (#68).
+        #                             Requires ANTHROPIC_API_KEY (#68).
+        #   --safe-mode               skip user customizations with normal auth;
+        #                             admin-managed policy still applies.
         #   --disable-slash-commands  disable all skills
         #   --disallowedTools '*'     no tool use
         #   --exclude-dynamic-...     drop per-machine cwd/env/memory/git sections
         #   cwd=<clean temp>          no project CLAUDE.md
         import tempfile
+
+        from skillopt_sleep.harvest import CLAUDE_REPLAY_SENTINEL
+
+        isolation_flag = self._isolation_flag()
         cmd = [self.claude_path, "-p", "--output-format", "text"]
-        if os.environ.get("ANTHROPIC_API_KEY"):
-            cmd.append("--bare")
+        cmd.append(isolation_flag)
         cmd += [
             "--disable-slash-commands",
             "--disallowedTools", "*",
@@ -864,10 +983,15 @@ class ClaudeCliBackend(CliBackend):
         # cmd.exe whose command line caps at ~8K chars — reflect/judge prompts
         # exceed that. `claude -p` with no positional prompt reads stdin.
         clean_cwd = tempfile.mkdtemp(prefix="skillopt_sleep_claude_")
+        self.last_call_error = ""
         try:
             proc = subprocess.run(
                 cmd, capture_output=True, creationflags=_NO_WINDOW, text=True, timeout=self.timeout, cwd=clean_cwd,
-                input=prompt,
+                # Stamped here, on the text handed to the CLI, so the session
+                # it writes is recognizable to the harvester whatever template
+                # rendered the prompt. Cache keys and cost accounting are
+                # computed by the caller from the unstamped prompt.
+                input=CLAUDE_REPLAY_SENTINEL + "\n\n" + prompt,
             )
         except Exception as exc:
             import logging
@@ -883,16 +1007,43 @@ class ClaudeCliBackend(CliBackend):
             except OSError:
                 pass
         out = (proc.stdout or "").strip()
+        if self._failed_exit(proc, out):
+            return ""
         self._detect_cli_error(out, proc.stderr or "")
         return out
 
-    def attempt_with_tools(self, task, skill, memory, tools):
+    def _failed_exit(self, proc: "subprocess.CompletedProcess[str]", stdout: str) -> bool:
+        """Record a non-zero exit as a call error. True means the call failed.
+
+        In text mode `claude -p` prints an error result (e.g. "API Error: 529
+        ...") to stdout and exits 1. That text is not a model answer, so it must
+        not be returned, cached or scored.
+        """
+        if proc.returncode == 0:
+            return False
+        import logging
+
+        from skillopt_sleep.staging import redact_secrets
+
+        detail = stdout or (proc.stderr or "").strip() or "no output"
+        self.last_call_error = (
+            f"Claude CLI exited {proc.returncode}: {redact_secrets(detail)}"
+        )[:500]
+        logging.getLogger("skillopt_sleep").warning("%s", self.last_call_error)
+        return True
+
+    def attempt_with_tools(self, task, skill, memory, tools, sample_id: int = 0):
+        # Each call starts a fresh, uncached agent process, so every call is
+        # already a separate attempt; ``sample_id`` needs no salt here.
+        del sample_id
         self._reset_call_delta()
+        self.last_call_error = ""
         # Expose a REAL, callable `search` tool (a shell shim that logs each
         # call) so the gbrain quick-answerer judge (tool_called=search) is
         # validated honestly: we detect the call from the shim's log, not from
         # a self-reported marker. Other tools are stubbed the same way.
         import tempfile, shutil, stat
+        from skillopt_sleep.harvest import CLAUDE_REPLAY_SENTINEL
         work = tempfile.mkdtemp(prefix="skillopt_sleep_tools_")
         calllog = os.path.join(work, "_tool_calls.log")
         try:
@@ -923,8 +1074,7 @@ class ClaudeCliBackend(CliBackend):
                 "Return ONLY the final answer text."
             )
             cmd = [self.claude_path, "-p", "--output-format", "text"]
-            if os.environ.get("ANTHROPIC_API_KEY"):
-                cmd.append("--bare")
+            cmd.append(self._isolation_flag())
             cmd += [
                 "--disable-slash-commands",
                 "--allowedTools", "Bash",
@@ -935,10 +1085,13 @@ class ClaudeCliBackend(CliBackend):
             try:
                 proc = subprocess.run(
                     cmd, capture_output=True, creationflags=_NO_WINDOW, text=True, timeout=self.timeout, cwd=work,
-                    input=prompt,
+                    input=CLAUDE_REPLAY_SENTINEL + "\n\n" + prompt,
                 )
                 resp = (proc.stdout or "").strip()
-                self._detect_cli_error(resp, proc.stderr or "")
+                if self._failed_exit(proc, resp):
+                    resp = ""
+                else:
+                    self._detect_cli_error(resp, proc.stderr or "")
             except Exception as exc:
                 import logging
                 self.last_call_error = f"Claude CLI spawn failed: {exc}"
@@ -1377,7 +1530,11 @@ class OpenCodeCliBackend(CliBackend):
         skill: str,
         memory: str,
         tools: List[str],
+        sample_id: int = 0,
     ) -> Tuple[str, List[str]]:
+        # Each call starts a fresh, uncached agent process, so every call is
+        # already a separate attempt; ``sample_id`` needs no salt here.
+        del sample_id
         self.last_call_error = ""
         self._reset_call_delta()
         if not self.tool_replay:
@@ -1639,7 +1796,10 @@ class CodexCliBackend(CliBackend):
                 _t.sleep(min(6.0, (2 ** attempt) * 0.5) + _r.random() * 0.3)
         return out
 
-    def attempt_with_tools(self, task, skill, memory, tools):
+    def attempt_with_tools(self, task, skill, memory, tools, sample_id: int = 0):
+        # Each call starts a fresh, uncached agent process, so every call is
+        # already a separate attempt; ``sample_id`` needs no salt here.
+        del sample_id
         self._reset_call_delta()
         # Codex exec runs in a sandbox with shell access; expose the same real
         # `search` shim and let it run (workspace-write so the shim can log).
@@ -1906,7 +2066,10 @@ class CopilotCliBackend(CliBackend):
                     parts.append(content)
         return "\n".join(parts).strip()
 
-    def attempt_with_tools(self, task, skill, memory, tools):
+    def attempt_with_tools(self, task, skill, memory, tools, sample_id: int = 0):
+        # Each call starts a fresh, uncached agent process, so every call is
+        # already a separate attempt; ``sample_id`` needs no salt here.
+        del sample_id
         self._reset_call_delta()
         # Expose REAL, callable tool shims in the working directory so the
         # gbrain quick-answerer judge (tool_called=search) is validated
@@ -2242,8 +2405,9 @@ class CursorCliBackend(CliBackend):
         skill: str,
         memory: str,
         tools: List[str],
+        sample_id: int = 0,
     ) -> Tuple[str, List[str]]:
-        del task, skill, memory, tools
+        del task, skill, memory, tools, sample_id
         raise self._error(
             "Cursor tool-aware replay is temporarily disabled pending live "
             "Cursor permission-boundary validation"
@@ -2288,9 +2452,11 @@ class DualBackend(Backend):
         self._target_tokens_before = self.target.tokens_used()
         return self.target.attempt(task, skill, memory, sample_id=sample_id)
 
-    def attempt_with_tools(self, task, skill, memory, tools):
+    def attempt_with_tools(self, task, skill, memory, tools, sample_id: int = 0):
         self._target_tokens_before = self.target.tokens_used()
-        return self.target.attempt_with_tools(task, skill, memory, tools)
+        return call_attempt_with_tools(
+            self.target, task, skill, memory, tools, sample_id=sample_id
+        )
 
     def judge(self, task, response):
         # local rule/exact judging needs no model; delegate to target which
@@ -2748,7 +2914,12 @@ def get_backend(
             project_dir or os.getcwd(), ".skillopt-sleep-handoff"
         )
         return HandoffBackend(model=model, handoff_dir=hdir)
-    return MockBackend()
+    if n in {"mock", ""}:
+        return MockBackend()
+    raise ValueError(
+        f"Unknown backend: {name!r}. Supported backends are: 'azure', 'azure-responses', "
+        "'claude', 'codex', 'copilot', 'cursor', 'handoff', 'mock', 'opencode', 'pi'."
+    )
 
 
 def build_backend(

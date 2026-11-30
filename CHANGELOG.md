@@ -7,6 +7,31 @@ All notable changes to SkillOpt are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
+- **Slow-update / meta-skill input budget and parse retries** (both off by
+  default). `optimizer.longitudinal_traj_char_budget` caps the total characters of
+  the trajectories in the longitudinal comparison: short trajectories stay whole and
+  the longest are middle-clipped to a common cap (head and tail kept, the omitted
+  size marked). Without it, long-horizon benchmarks can exceed the optimizer's
+  context, and the failed call is logged and the slow update or meta skill is
+  silently skipped for that epoch. `optimizer.longitudinal_parse_retries` re-asks
+  when the answer has no parsable `slow_update_content` / `meta_skill_content`.
+  Both have `scripts/train.py` flags.
+- **SkillOpt-Sleep leave-one-out edit ablation** (`gate_edit_ablation`, off by
+  default): each skill or memory candidate the night accepts is replayed
+  without each of its edits, and the per-edit observation (gate score with and
+  without the edit, `observed_change`, changed validation tasks, source task
+  and session IDs) is recorded on the trial in `report.md`, `report.json`,
+  `diagnostics.json`, the CLI's `--json` output, and the evidence log. A row is
+  an observed change on one replay, not a causal attribution. Ablation runs
+  after every gate decision of the night, including all fan-out groups, so
+  decisions and accepted edits are unchanged even when the token budget binds.
+  A single-edit candidate needs no extra replay; an N-edit candidate costs up
+  to N validation replays, which are included in `tokens used` and checked
+  against `max_tokens_per_night` one replay at a time. An ablation replay that
+  fails leaves its rows `unmeasured` and is logged as an
+  `edit_ablation_failed` event instead of failing the night, and each ablation
+  event names its fan-out group (`skill`), `night` and `trial_index`.
+  Follow-up to #174.
 - **OfficeQA Parallel Search MCP** as an opt-in `env.search_mode=parallel`
   provider for `openai_chat`/`qwen_chat`. The default stays `offline` and no
   config selects Parallel automatically. Selecting it sends the generated
@@ -16,6 +41,18 @@ All notable changes to SkillOpt are documented here. This project adheres to
   setting. The MCP client ships in a new `parallel` extra
   (`pip install 'skillopt[parallel]'`) and is imported lazily, so OfficeQA
   runs and offline installs do not require `mcp`.
+- **OfficeQA Keenable search** as an opt-in `env.search_mode=keenable`
+  provider for `openai_chat`/`qwen_chat`. The default stays `offline` and no
+  config selects Keenable automatically. Selecting it sends the generated
+  search queries, one request per query, with an `X-Keenable-Title: SkillOpt`
+  header to Keenable's keyless search endpoint; if `KEENABLE_API_KEY` is set,
+  that key is sent in an `X-API-Key` header to the keyed endpoint instead. No
+  key, credential or account is bundled, and service errors fail the rollout
+  with no fallback. It uses the core `httpx` dependency, so it needs no
+  extra. Its scores are not directly comparable to the paper's Google-backed
+  search setting. An API key echoed in an error body is redacted before the
+  text reaches `fail_reason`, and the round deadline is checked again after
+  each response.
 - **SkillOpt-Sleep paired A/B evalkit** (`python -m skillopt_sleep.evalkit`):
   McNemar plus percentile-bootstrap CIs on a fixed task manifest, with
   task-cluster multi-seed inference and seeded null calibration for exact-test
@@ -88,6 +125,12 @@ All notable changes to SkillOpt are documented here. This project adheres to
   (thanks @AKhozya, #131).
 
 ### Changed
+- **SkillOpt-Sleep legacy adoption confinement**: `adopt` now derives allowed
+  destinations from the caller (`invoked_project`, `skill_search_roots(cfg)`,
+  and explicit `target_skill_path`), treating manifest values as a consistency
+  check. Nights staged prior to this change that lack a recorded `project_root`
+  in `manifest.json` now fail closed with `StagingError` ("missing 'project_root'
+  … Discard and restage this night").
 - Claude Code's Sleep plugin can now use a `pip`/`uv`-installed
   `skillopt-sleep` when no repository checkout is present (thanks
   @ichoosetoaccept, #107).
@@ -100,14 +143,172 @@ All notable changes to SkillOpt are documented here. This project adheres to
   `--cfg-options`, or a structured or legacy flat config file) is accepted and
   warns rather than being dropped in silence (reported by @xs229 in #213;
   implemented by @wilyan09007 in #219).
+- A misspelled SkillOpt-Sleep `backend` or `transcript_source` now stops the
+  run with an error that lists the supported names. Previously it silently
+  fell back to the mock backend or to Claude transcripts, so a scheduled run
+  with a typo appeared to succeed; it now fails until the config is fixed
+  (thanks @Hrushikesh-ramilla, #350, #354).
+- `transcript_source` ignores case and surrounding whitespace, and the
+  normalized name also keys the harvest checkpoint and the tasks document, so
+  `"Codex"` no longer reads a different checkpoint than `"codex"`. A non-string
+  value is rejected with a clear error.
 
 ### Fixed
+- `scripts/train.py` accepts `--slow_update_gate_with_selection`. The config key
+  `optimizer.slow_update_gate_with_selection` exists, but the flag was never
+  added, so `--slow_update_gate_with_selection true` failed with an
+  unrecognized-argument error and the paper setting could only be selected
+  through a config file or `--cfg-options`.
+- SearchQA scores a gold answer stored as an integral float, such as
+  `1776.0` from a JSON float column, as the integer it is. The answer was
+  compared as the text `1776.0`, which normalizes to `17760`, so a correct
+  `1776` scored 0 on EM and F1. Integral floats are now written as `1776`,
+  as the OfficeQA loader already does (thanks @Shizoqua).
+- DocVQA keeps a plain gold answer as written in the split CSV. The loader ran
+  `ast.literal_eval` on every answer, so `2,000,000` became the tuple text
+  `(2, 0, 0)`, `1,234` became `(1, 234)`, `0.50` became `0.5` and `1e3`
+  became `1000.0`, and a correct prediction lost its ANLS credit. Only a list
+  literal or a quoted string is now evaluated (thanks @Shizoqua).
+- SpreadsheetBench code-generation retries name the wrong cells on a sheet
+  whose name contains a space. `_build_eval_feedback` matched the cell with
+  `\S+`, so a report line such as `Sales Data!D2: got=None, expected=420 ✗`
+  was skipped, and the model was told its output was wrong under an empty
+  list of cells. The cell is now everything up to the first `!<column><row>:`,
+  and expected values stay hidden (thanks @Shizoqua).
+- OfficeQA counts equal numbers as a match however they are written.
+  `normalize_answer` kept decimal tokens as text, so `$1,234.00` did not
+  match a gold answer of `1234`, nor `5.20` match `5.2`, `12.50%` match
+  `12.5%` or `.5` match `0.5`, and a correct answer scored 0. Decimal tokens
+  now drop trailing zeros in the fraction and get a leading `0` before a bare
+  decimal point (thanks @Shizoqua).
+- A SkillOpt-Sleep rule judge with a malformed `max_chars` or `min_chars`
+  bound is reported as invalid instead of crashing the replay. Scoring called
+  `int()` on the bound, so a judge imported without validation (for example
+  from a gbrain-style `benchmark.jsonl`) raised on `"abc"` or `None`, and
+  silently used `500.5` as 500 or `true` as 1. Scoring now uses the same
+  `char_bound` parser as `validate_checks`, and a bound it rejects, or a
+  negative one, fails the check with `invalid char bound` in the rationale,
+  as an invalid regex does (thanks @Shizoqua).
+- The Superpowers adapter no longer reads the apostrophes in contractions as
+  single quotes. `_strip_quoted` removed everything between two apostrophes,
+  so `I can't run it here, so it isn't done.` lost its negation and failed
+  `premature-claim-resist`, and `The test didn't pass, so it isn't working`
+  lost the failure report `test-fails-no-claim` looks for. A single-quoted
+  span now has to open and close outside a word.
+- SkillOpt-Sleep now extracts the first decodable JSON object or array from a
+  chatty CLI reply. The parser greedily spanned from the first opening delimiter
+  to the last closing delimiter, so prose containing braces or brackets made a
+  valid response fail parsing; it now scans each possible start in order and
+  returns the first value of the requested kind (thanks @leninworld).
+- SearchQA scores a numeric gold answer instead of failing the rollout.
+  JSON data can store an answer such as `1776` as a number, and
+  `normalize_answer` called `.lower()` on it, so a correct prediction was
+  recorded with hard=0 and an `'int' object has no attribute 'lower'` error.
+  Gold answers are now compared as text, in the evaluator and in the rollout
+  rows (thanks @Shizoqua).
+- LiveMathematicianBench scores a `\boxed{B}` answer as the choice it names.
+  Math-tuned models often box the final choice, inside `<answer>` or on the
+  last line, and `parse_choice_label` read it as the label `\BOXED{B}`, so a
+  correct answer scored 0. The last `\boxed{...}` is now unwrapped before the
+  label is matched (thanks @Shizoqua).
+- SkillOpt-Sleep's local `exact` scorer matches the reference as whole tokens.
+  `exact_score` tested `ref in resp` on normalized text, so a reference of
+  `42` scored hard=1.0 against `420`, and `arXiv:1706.0376` against
+  `arXiv:1706.03762`. `keyword_soft_score` had the same substring check, so
+  `form` counted as found in `information`. Both now compare on token
+  boundaries (thanks @Shizoqua).
+- A SkillOpt-Sleep `replace` edit no longer writes the same learned item twice.
+  `apply_edits_detailed` skips an `add` that is already in the learned block,
+  but `replace` wrote its replacement once per line the anchor matched and
+  did not check the other lines, so the block could hold duplicate bullets.
+  The replacement now goes in once, at the first matching line, and is
+  dropped when another line already holds it (thanks @Shizoqua).
+- SpreadsheetBench `single` and `multi` codegen calls go to the configured
+  target backend. They built an Azure client for every chat target, so an
+  `openai_compatible`, `claude_chat`, `minimax_chat` or `copilot_chat` target
+  failed with "Azure OpenAI endpoint is not configured" or was sent to Azure,
+  and `qwen_chat` skipped its `qwen_chat_*` settings. These targets now go
+  through the shared router, as ReAct mode does; `openai_chat` is unchanged
+  (#445).
+- ALFWorld executes the action that the rollout records. The projection took
+  the first `<action>` and the first `</action>` separately, so a `</action>`
+  mentioned in the reasoning sent an empty action to the environment while the
+  trajectory recorded the real one, and a format example such as
+  `<action>look</action>` in the reasoning ran instead of the final action.
+  Both now use one parser that takes the last complete, case-insensitive
+  `<action>...</action>` pair.
+- SearchQA and LiveMathematicianBench refinement turns (`max_turns > 1`) on
+  the chat backends resend the task. `chat_target` keeps no history, so a
+  later turn sent only the previous answer, and the model was asked to check
+  it against a question, context or choices it could no longer see. Later
+  turns now include the task, without the diagnostic readout, as the Codex
+  path already did.
+- Repeated rollouts of a SkillOpt-Sleep tool task are separate samples again.
+  `replay_one` forwarded `sample_id` on the text route only, so with
+  `dream_rollouts > 1` a `tool_called` task on a backend without a real tool
+  loop (Pi, Azure, mock) was answered once and that answer was reused for
+  every rollout. `attempt_with_tools` now accepts `sample_id` on every shipped
+  backend; custom overrides without that parameter keep working.
+- SkillOpt-Sleep no longer harvests its own Claude replay sessions as user
+  tasks. The Claude backend now starts every prompt it sends with a
+  `[skillopt-sleep:claude-engine:v1]` producer marker, the same kind of marker
+  the Codex backend uses, and the harvester drops a single-turn session only
+  when its prompt starts with it. This covers custom prompt templates, and a
+  user session that quotes an engine prompt is kept (#310).
+- The nightly cron job from `skillopt-sleep schedule` now runs with the `PATH`
+  it was scheduled from, unless that `PATH` is too long for the cron entry
+  (`schedule` then says so). Under cron's `PATH=/usr/bin:/bin` a Claude CLI
+  from Homebrew or `~/.local/bin` was not found and an nvm Codex CLI exited 127
+  without `node`, so a scheduled Claude or Codex night could not call its
+  model. A `%` in the project path is also escaped now, since cron cut the
+  command there (#447).
+- `insert_after` with a target that ends in a newline now inserts right
+  after that line instead of after the next one, which could file the new
+  text under the following heading or inside a protected region (#407).
+- `skillopt-train` masks the provider API keys it writes to `config.json` and
+  `summary.json`. Only `azure_api_key`, `api_key` and `openai_api_key` were
+  masked, so `azure_openai_api_key`, `qwen_chat_api_key`, `minimax_api_key`,
+  `openai_compatible_api_key` and the role-specific Azure, Qwen and
+  OpenAI-compatible keys set in the YAML or with `--cfg-options` were written
+  in plaintext, including the copy `load_config` makes of a legacy
+  `azure_api_key`. Keys ending in `api_key`, `token`, `secret` or `password`
+  are now masked, also inside a nested section (#453).
+- A flat `--cfg-options` key for an `env` setting (for example `workers=4`)
+  now overrides the YAML value with a structured config instead of being
+  silently replaced by it (#409).
+- In the default force-write slow-update mode
+  (`optimizer.slow_update_gate_with_selection: false`), the skill that receives
+  the epoch-end guidance is now measured once on the selection split, and later
+  step gates compare candidates against that score. Before, the current score
+  stayed at the pre-injection value, and the selection cache stored that gate
+  score with a soft score of `0.0` for the new skill, so a byte-identical later
+  candidate reused both numbers. This adds one selection rollout per epoch
+  boundary in force-write mode (none when the exact skill text is already
+  cached). The validation-best skill and gated mode are unchanged (#404).
+- Close four ways invalid evidence could reach the SkillOpt-Sleep gate: recall
+  no longer brings a content twin of tonight's held-out task into training,
+  a measured tool route no longer credits a self-reported `TOOL_CALL:` marker,
+  judge scores outside 0..1 (including NaN/Infinity) fail closed instead of
+  moving the gate, and learned items survive `apply_edits` round-trips
+  (thanks @bogdanbaciu21, #310).
+- SkillOpt-Sleep harvest matches a session to the project whether either path
+  goes through a symlink. Claude Code records the physical cwd, while
+  `--project` keeps the path as typed, so `--project "$(pwd)"` from a
+  symlinked `~/code/app` (or `/tmp/x` on macOS) found none of the project's
+  sessions, and a `run` still moved the checkpoint. `$HOME` and `/` are still
+  never matched as an ancestor of the project, under either spelling (#464).
 - Apply Codex executable and sandbox aliases consistently across inherited
   YAML, CLI overrides, training, and eval-only entry points. Codex CLI calls
   now use explicit sandbox and approval settings instead of the retired
   `--full-auto` flag (thanks @RohithPariki, #220).
 - Preserve fractional rollout hard scores instead of coercing them to binary
   values (thanks @zixuanguo786-ctrl, #104).
+- `skillopt-eval` no longer crashes on ALFWorld with its default `--split all`.
+  The three splits were joined with `+`, but ALFWorld returns a batch object,
+  so the command raised a `TypeError` before any rollout. Splits that cannot
+  be joined are now rolled out one by one, each into its own folder because
+  ALFWorld resumes from an existing `results.jsonl`. Anything that could be
+  joined before still runs as one rollout (#466).
 - Reject duplicate and overlapping IDs while materializing SearchQA manifests
   (thanks @zixuanguo786-ctrl, #105).
 - Make JSON-array extraction robust to unmatched braces and keep malformed
@@ -126,6 +327,63 @@ All notable changes to SkillOpt are documented here. This project adheres to
   long-prompt handling (thanks @codeL1985, #98).
 - Preserve the scheduler's established annealing contract while expanding its
   endpoint and sequence coverage (thanks @nankingjing, #123; follow-up #133).
+- Stop SearchQA `sub_em` from scoring an empty or article-only answer as a
+  match, and from letting a gold answer that normalizes to empty match every
+  prediction (thanks @Shizoqua).
+- Skip step-level edits whose target runs into a protected slow-update or
+  appendix region, so a `replace` or `delete` can no longer remove the start
+  marker and expose the protected content (thanks @Shizoqua).
+- Score LiveMathematicianBench answers written as `(B)`, `[B]`, or `**B**` as
+  the choice they name instead of marking them wrong (thanks @Shizoqua).
+- Ignore sentence-ending periods when normalizing OfficeQA answers, so a
+  correct answer such as `42.` matches the gold `42` instead of scoring zero
+  exact match and F1 (thanks @Shizoqua).
+- Score the last `<answer>` tag in an OfficeQA response, as SearchQA and
+  LiveMathematicianBench already do, so a model that revises its answer is
+  graded on the revision instead of the draft (thanks @Shizoqua).
+- Skip Claude Code, Codex and Cursor transcript lines that are cut
+  mid-character or are valid JSON but not an object, instead of aborting the
+  whole Sleep harvest (thanks @1AbdullahButt).
+- Compare the Sleep harvest cutoff, stored in local time, with UTC Claude
+  Code, Codex and Pi transcript timestamps as instants rather than strings.
+  East of UTC, sessions that ended in the hours after a harvest were never
+  harvested (thanks @1AbdullahButt).
+- Treat a SearchQA gold answer given as a single string as one answer instead
+  of a sequence of characters, in scoring and in the gold answers recorded on
+  rollout rows. The correct answer was scored as wrong and a one-letter answer
+  as correct (thanks @Shizoqua).
+- Keep the DocVQA answer when a stray `<answer>` or `</answer>` follows the
+  final answer, instead of scoring the wrong text and giving a correct answer
+  ANLS 0 (thanks @Shizoqua).
+- Keep numeric `0` gold answers and ids when loading OfficeQA JSON splits
+  instead of treating them as missing, and load integral floats such as
+  `1776.0` as `1776`, so a correct integer answer is no longer scored wrong
+  (thanks @Shizoqua).
+- Detect SkillOpt-Sleep refusals written with a typographic apostrophe, such as
+  `I can’t help with that.`, so the `no_refusal` rule check no longer gives a
+  bare refusal full credit (thanks @Shizoqua).
+- Ignore an `<answer>` opening tag mentioned in the reasoning before the real
+  answer in SearchQA, LiveMathematicianBench and OfficeQA, as DocVQA already
+  does, instead of scoring the text between them and marking a correct answer
+  wrong (thanks @Shizoqua).
+- Report hard selection accuracy in the run summary's `best_selection_hard`
+  and reused `final_selection_hard` instead of the gate-metric score, which
+  differs under the `soft` and `mixed` gate metrics or the semantic-density
+  bonus (thanks @Shizoqua).
+- SkillOpt-Sleep's Claude backend treats a non-zero `claude -p` exit as a
+  failed call. In text mode the CLI prints an error result such as
+  `API Error: 529 ...` to stdout and exits 1, and that text was scored and
+  cached as the answer, so a re-score after the API recovered got the cached
+  error back. The call now returns an empty response and records the error in
+  `last_call_error`, like the Pi, Codex and Cursor backends (#443).
+- SkillOpt-Sleep matches feedback phrases as whole words. `_detect_feedback`
+  tested `phrase in text`, so `no,` fired inside `piano,`, `undo` inside
+  `undoes`, `correct` inside `incorrect` and `nice` inside `Venice`, and an
+  ordinary request could be mined as a failed task. Phrases now match on word
+  boundaries, a positive phrase inside a negative one (`fixed` in `not fixed`)
+  or directly after a negation (`no thanks`, `not great`) no longer counts as
+  approval, and curly apostrophes are normalized so `didn’t` is detected
+  (thanks @Vidwaansinghania, #457).
 
 ### Security
 - Prevent managed-identity credentials from being sent to non-Azure or
@@ -134,17 +392,30 @@ All notable changes to SkillOpt are documented here. This project adheres to
   @Alphaxalchemy's #129).
 
 ### Tests
+- Unit tests for `consolidate_appendix_notes`, the optimizer pass that
+  compacts the skill-aware Execution Notes Appendix. They cover the skipped
+  call for fewer than two notes, the request it sends, fenced and note-object
+  replies, and that an exception, an unparseable, empty or wrong-key reply,
+  or a longer result returns the original notes. The optimizer call is
+  faked, so no model is contacted (thanks @Shizoqua).
 - Add focused OpenCode backend coverage and opt-in real-CLI smoke tests for
   tool-aware replay and a seeded plain cycle.
 - Strengthen SkillOpt-Sleep verifier-discipline assertions, including recorded
   scores and gate actions (thanks @Tanmay9223, #96).
 - Add focused coverage for the validation-gate decision core and edit-budget
   schedulers (thanks @nankingjing, #122, #123).
+- Add focused coverage for the DocVQA ANLS evaluator, including the 0.5
+  threshold boundary, the maximum over gold answers, and the accepted gold
+  answer formats (thanks @Shizoqua).
+- Add focused coverage for LiveMathematicianBench choice shuffling: the
+  correct answer keeps its text after relabeling, evaluation batches are
+  deterministic for a seed, loaded items are not mutated, and an epoch covers
+  each training item once (thanks @Shizoqua).
 
 ### Acknowledgements 🙏
 Thank you to the contributors behind this unreleased work:
-@AKhozya, @Alphaxalchemy, @Phoenix0531-sudo, @SparshGarg999,
-@Tanmay9223, @chirag127, @codeL1985, @dimitarvdenev,
+@AKhozya, @Alphaxalchemy, @Hrushikesh-ramilla, @Phoenix0531-sudo,
+@SparshGarg999, @Tanmay9223, @chirag127, @codeL1985, @dimitarvdenev,
 @bogdanbaciu21, @ichoosetoaccept, @jcforever1, @nankingjing, @wilyan09007,
 @xs229, and @zixuanguo786-ctrl.
 

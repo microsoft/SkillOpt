@@ -36,7 +36,7 @@ from skillopt_sleep.backend import CursorBackendError
 from skillopt_sleep.config import ConfigError, load_config
 from skillopt_sleep.cycle import _one_line_display_text, run_sleep_cycle
 from skillopt_sleep.harvest import format_harvest_note
-from skillopt_sleep.harvest_sources import harvest_for_config
+from skillopt_sleep.harvest_sources import harvest_for_config, normalize_transcript_source
 from skillopt_sleep.mine import mine
 from skillopt_sleep.staging import (
     StagingError,
@@ -173,9 +173,9 @@ def _cfg_from_args(args, task_meta: Dict[str, Any] | None = None) -> Any:
     if getattr(args, "opencode_tool_replay", False):
         overrides["opencode_tool_replay"] = True
     if getattr(args, "claude_home", ""):
-        overrides["claude_home"] = os.path.abspath(args.claude_home)
+        overrides["claude_home"] = os.path.abspath(os.path.expanduser(args.claude_home))
     if getattr(args, "codex_home", ""):
-        overrides["codex_home"] = os.path.abspath(args.codex_home)
+        overrides["codex_home"] = os.path.abspath(os.path.expanduser(args.codex_home))
     if getattr(args, "pi_home", ""):
         overrides["pi_home"] = os.path.abspath(os.path.expanduser(args.pi_home))
     if getattr(args, "cursor_home", ""):
@@ -406,6 +406,7 @@ def _handoff_mine_and_pin(cfg, args, backend, snapshot: str, dry: bool):
     from skillopt_sleep.types import SessionDigest
 
     project = cfg.get("invoked_project") or os.getcwd()
+    source = normalize_transcript_source(cfg.get("transcript_source"))
     state = SleepState.load(cfg.state_path)
     started = _now_iso()
 
@@ -425,7 +426,7 @@ def _handoff_mine_and_pin(cfg, args, backend, snapshot: str, dry: bool):
                   file=sys.stderr)
             digests = None
     if digests is None:
-        since = state.last_harvest_for(project, cfg.get("transcript_source", ""))
+        since = state.last_harvest_for(project, source)
         lookback_hours = cfg.get("lookback_hours", 72)
         if since is None and lookback_hours and lookback_hours > 0:
             since = _now_iso(time.time() - lookback_hours * 3600)
@@ -477,13 +478,13 @@ def _handoff_mine_and_pin(cfg, args, backend, snapshot: str, dry: bool):
         if not dry:
             # Advance the harvest window like run_sleep_cycle's no-tasks
             # branch, or every later run re-scans the same stale window.
-            state.set_last_harvest(project, started, cfg.get("transcript_source", ""))
+            state.set_last_harvest(project, started, source)
             state.save()
         return 0, None
     payload = make_tasks_payload(
         tasks,
         project=project,
-        transcript_source=cfg.get("transcript_source", ""),
+        transcript_source=source,
         n_sessions=len(digests),
         target_skill_path=target_skill_path,
     )
@@ -681,7 +682,7 @@ def cmd_adopt(args) -> int:
         )
     if adopt_legacy:
         try:
-            updated = adopt_staging(target)
+            updated = adopt_staging(target, cfg=cfg)
         except StagingError as exc:
             return fail(2, "adoption_refused", f"[sleep] adopt refused: {exc}")
         except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
@@ -764,7 +765,7 @@ def cmd_adopt(args) -> int:
             )
         return 2
     try:
-        updated = adopt_staging(target)
+        updated = adopt_staging(target, cfg=cfg)
     except StagingError as exc:
         return fail(2, "adoption_refused", f"[sleep] adopt refused: {exc}")
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
@@ -809,7 +810,7 @@ def cmd_harvest(args) -> int:
     payload = make_tasks_payload(
         tasks,
         project=cfg.get("invoked_project") or os.getcwd(),
-        transcript_source=cfg.get("transcript_source", ""),
+        transcript_source=normalize_transcript_source(cfg.get("transcript_source")),
         n_sessions=len(digests),
         target_skill_path=target_skill_path,
     )
@@ -837,7 +838,8 @@ def cmd_schedule(args) -> int:
     project = cfg.get("invoked_project") or os.getcwd()
     ok, msg = schedule(project, backend=cfg.get("backend", "mock"),
                        hour=args.hour, minute=args.minute,
-                       extra=("--auto-adopt" if getattr(args, "auto_adopt", False) else ""))
+                       extra=("--auto-adopt" if getattr(args, "auto_adopt", False) else ""),
+                       scope=args.scope or "invoked")
     print("[sleep] " + _display_value(msg))
     cur = list_scheduled()
     if cur:
