@@ -5,9 +5,9 @@
  */
 (function () {
   var PROJECTS = [
-    { name: 'SkillOpt', what: 'Trains reusable natural-language skills for frozen agents', url: 'https://microsoft.github.io/SkillOpt/', code: 'https://github.com/microsoft/SkillOpt', color: '#7c3aed' },
-    { name: 'EnvOpt', what: 'Builds the training environments an agent needs', url: 'https://microsoft.github.io/EnvOpt/', code: 'https://github.com/microsoft/EnvOpt', color: '#2563eb' },
-    { name: 'EvalOpt', what: 'Evolves evaluators for open-ended tasks from human feedback', url: 'https://microsoft.github.io/EvalOpt/', code: 'https://github.com/microsoft/EvalOpt', color: '#1e9f74' }
+    { name: 'SkillOpt', what: 'Trains reusable natural-language skills for frozen agents', url: 'https://microsoft.github.io/SkillOpt/', code: 'https://github.com/microsoft/SkillOpt', paper: 'https://arxiv.org/abs/2605.23904', color: '#7c3aed' },
+    { name: 'EnvOpt', what: 'Builds the training environments an agent needs', url: 'https://microsoft.github.io/EnvOpt/', code: 'https://github.com/microsoft/EnvOpt', paper: 'https://arxiv.org/abs/2611.41901', color: '#2563eb' },
+    { name: 'EvalOpt', what: 'Evolves evaluators for open-ended tasks from human feedback', url: 'https://microsoft.github.io/EvalOpt/', code: 'https://github.com/microsoft/EvalOpt', paper: '', color: '#1e9f74' }
   ];
   var MORE = 'More AgentOpt projects are on the way.';
 
@@ -32,7 +32,11 @@
     '.aos-head b{display:block;font-size:15px;font-weight:700;color:#0f172a;white-space:nowrap}' +
     '.aos-head small{display:block;margin-top:2px;font-size:12.5px;line-height:1.45;color:#64748b}' +
     '.aos-item{display:flex;gap:12px;align-items:flex-start;padding:10px;border-radius:11px;border:1px solid transparent;text-decoration:none!important;color:inherit!important;transition:background .12s}' +
-    'a.aos-item:hover,a.aos-item:focus-visible{background:#f1f5f9;outline:none}' +
+    '.aos-item:not(.cur):hover{background:#f8fafc}' +
+    '.aos-title{color:inherit!important;text-decoration:none!important}.aos-title:hover b{text-decoration:underline}' +
+    '.aos-links{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px;font-size:12.5px;font-weight:600}' +
+    '.aos-links a{color:var(--aos-c,#334155)!important;text-decoration:none!important}.aos-links a:hover{text-decoration:underline!important}' +
+    '.aos-soon{color:#94a3b8;font-weight:500}' +
     '.aos-item.cur{background:var(--aos-tint);border-color:var(--aos-line)}' +
     '.aos-mark{flex:none;width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:#fff;font-size:12px;font-weight:800;letter-spacing:-.02em}' +
     '.aos-txt{min-width:0}' +
@@ -40,9 +44,7 @@
     '.aos-name b{font-weight:700}' +
     '.aos-tag{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:#fff;border:1px solid var(--aos-line);color:var(--aos-c)}' +
     '.aos-what{margin-top:3px;font-size:13px;line-height:1.45;color:#475569;text-wrap:pretty}' +
-    '.aos-code{margin-left:auto;align-self:center;font-size:12px;color:#64748b!important;text-decoration:none!important;padding:4px 6px;border-radius:6px}' +
-    '.aos-code:hover{background:#e2e8f0;color:#0f172a!important}' +
-    '.aos-more{margin-top:6px;padding:10px 10px 4px;border-top:1px solid #f1f5f9;font-size:13px;color:#475569;font-style:italic;text-align:center}' +
+        '.aos-more{margin-top:6px;padding:10px 10px 4px;border-top:1px solid #f1f5f9;font-size:13px;color:#475569;font-style:italic;text-align:center}' +
     '@media (max-width:640px){.aos-btn{height:32px;padding:0 10px;font-size:13px}.aos-btn .aos-label-long{display:none}}';
 
   function initials(n) { return n.replace(/Opt$/, '').slice(0, 2); }
@@ -55,12 +57,15 @@
     var items = PROJECTS.map(function (p) {
       var cur = p.name === current;
       var vars = '--aos-c:' + p.color + ';--aos-tint:' + p.color + '12;--aos-line:' + p.color + '40';
+      var links = '<span class="aos-links">' +
+        (cur ? '' : '<a href="' + p.url + '">Project page</a>') +
+        (p.paper ? '<a href="' + p.paper + '">arXiv</a>' : '<span class="aos-soon">Paper coming soon</span>') +
+        '<a href="' + p.code + '">Code</a></span>';
       var inner = '<span class="aos-mark" style="background:' + p.color + '">' + initials(p.name) + '</span>' +
-        '<span class="aos-txt"><span class="aos-name"><b>' + p.name + '</b>' + (cur ? '<span class="aos-tag">You are here</span>' : '') +
-        '</span><span class="aos-what" style="display:block">' + p.what + '</span></span>';
-      return cur
-        ? '<div class="aos-item cur" aria-current="page" style="' + vars + '">' + inner + '</div>'
-        : '<a class="aos-item" role="menuitem" href="' + p.url + '">' + inner + '</a>';
+        '<span class="aos-txt"><span class="aos-name">' +
+        (cur ? '<b>' + p.name + '</b><span class="aos-tag">You are here</span>' : '<a class="aos-title" href="' + p.url + '"><b>' + p.name + '</b></a>') +
+        '</span><span class="aos-what" style="display:block">' + p.what + '</span>' + links + '</span>';
+      return '<div class="aos-item' + (cur ? ' cur" aria-current="page"' : '"') + ' style="' + vars + '">' + inner + '</div>';
     }).join('');
     root.innerHTML =
       '<button type="button" class="aos-btn" aria-haspopup="true" aria-expanded="false">' +

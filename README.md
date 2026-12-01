@@ -117,11 +117,11 @@ The default host is loopback-only. Exposing the dashboard (`--host 0.0.0.0` or `
 
 SkillOpt is part of the **AgentOpt** series from Microsoft Research. Each project treats one part of an agent system as something to optimize: its skills, its training environments, or the evaluator that judges it.
 
-| Project | What it does | Code | Project page |
-|---|---|---|---|
-| **SkillOpt** (this repo) | Trains reusable natural-language skills for frozen agents | [Code](https://github.com/microsoft/SkillOpt) | [Project page](https://microsoft.github.io/SkillOpt/) |
-| EnvOpt | Builds the training environments an agent needs | [Code](https://github.com/microsoft/EnvOpt) | [Project page](https://microsoft.github.io/EnvOpt/) |
-| EvalOpt | Evolves evaluators for open-ended tasks from human feedback | [Code](https://github.com/microsoft/EvalOpt) | [Project page](https://microsoft.github.io/EvalOpt/) |
+| Project | What it does | Paper | Code | Project page |
+|---|---|---|---|---|
+| **SkillOpt** (this repo) | Trains reusable natural-language skills for frozen agents | [arXiv](https://arxiv.org/abs/2605.23904) | [Code](https://github.com/microsoft/SkillOpt) | [Project page](https://microsoft.github.io/SkillOpt/) |
+| EnvOpt | Builds the training environments an agent needs | [arXiv](https://arxiv.org/abs/2611.41901) | [Code](https://github.com/microsoft/EnvOpt) | [Project page](https://microsoft.github.io/EnvOpt/) |
+| EvalOpt | Evolves evaluators for open-ended tasks from human feedback | Coming soon | [Code](https://github.com/microsoft/EvalOpt) | [Project page](https://microsoft.github.io/EvalOpt/) |
 
 More AgentOpt projects are on the way.
 <!-- agentopt-series:end -->
