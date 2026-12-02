@@ -154,6 +154,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- The OfficeQA tool loop keeps going when a tool call's arguments are malformed
+  JSON or valid JSON that is not an object. Such arguments ended the attempt with
+  a JSON or AttributeError, so the model's next reply, which could hold the right
+  answer, was never read. They now become an empty dict, as in the ReAct
+  SpreadsheetBench loop (thanks @Shizoqua).
 - `scripts/train.py` accepts `--slow_update_gate_with_selection`. The config key
   `optimizer.slow_update_gate_with_selection` exists, but the flag was never
   added, so `--slow_update_gate_with_selection true` failed with an
