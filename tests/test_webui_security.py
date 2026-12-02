@@ -170,7 +170,7 @@ def test_scan_outputs_allows_valid_subdir(webui, tmp_path, monkeypatch):
     """scan_outputs must accept directories within PROJECT_ROOT."""
     monkeypatch.setattr(webui, "PROJECT_ROOT", tmp_path)
     (tmp_path / "outputs" / "bench1" / "run1").mkdir(parents=True)
-    (tmp_path / "outputs" / "bench1" / "run1" / "config.yaml").write_text("a: 1\n", encoding="utf-8")
+    (tmp_path / "outputs" / "bench1" / "run1" / "config.json").write_text("{}\n", encoding="utf-8")
     rows = webui.scan_outputs("outputs")
     assert rows, "valid in-tree output area must be digested"
 
@@ -182,9 +182,9 @@ def test_scan_outputs_callback_consumes_within_project(webui, tmp_path, monkeypa
     # A traversal arg must be denied at consumption: no rows, no data read.
     assert webui.scan_outputs("/../../etc/passwd") == []
     assert webui.scan_outputs("../outside") == []
-    # A valid in-tree output area is digested (config.yaml read per run dir).
+    # A valid in-tree output area is digested (config.json read per run dir).
     (tmp_path / "outputs/bench1/run1").mkdir(parents=True)
-    (tmp_path / "outputs/bench1/run1/config.yaml").write_text("alpha: 1\n", encoding="utf-8")
+    (tmp_path / "outputs/bench1/run1/config.json").write_text("{}\n", encoding="utf-8")
     rows = webui.scan_outputs("outputs")
     assert rows, f"expected rows from a valid in-tree output area, got {rows!r}"
 
