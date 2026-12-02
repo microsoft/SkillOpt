@@ -23,6 +23,8 @@ def _canonical_number(token: str) -> str:
 
 def normalize_answer(text: str) -> str:
     text = text.lower().strip()
+    # PDF-extracted tables often write a negative sign as U+2212 (minus sign).
+    text = text.replace("\u2212", "-")
     text = text.replace(",", "")
     text = "".join(ch for ch in text if ch not in string.punctuation or ch in _NUMERIC_CHARS or ch == "%")
     # "." is kept for decimals; a period not followed by a digit is sentence punctuation.
