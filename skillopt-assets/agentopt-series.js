@@ -7,7 +7,8 @@
   var PROJECTS = [
     { name: 'SkillOpt', what: 'Trains reusable natural-language skills for frozen agents', url: 'https://microsoft.github.io/SkillOpt/', code: 'https://github.com/microsoft/SkillOpt', paper: 'https://arxiv.org/abs/2605.23904', color: '#7c3aed' },
     { name: 'EnvOpt', what: 'Builds the training environments an agent needs', url: 'https://microsoft.github.io/EnvOpt/', code: 'https://github.com/microsoft/EnvOpt', paper: 'https://arxiv.org/abs/2611.41901', color: '#2563eb' },
-    { name: 'EvalOpt', what: 'Evolves evaluators for open-ended tasks from human feedback', url: 'https://microsoft.github.io/EvalOpt/', code: 'https://github.com/microsoft/EvalOpt', paper: '', color: '#1e9f74' }
+    { name: 'EvalOpt', what: 'Evolves evaluators for open-ended tasks from human feedback', url: 'https://microsoft.github.io/EvalOpt/', code: 'https://github.com/microsoft/EvalOpt', paper: 'https://arxiv.org/abs/2612.02431', color: '#1e9f74' },
+    { name: 'Freehand', what: 'An agent harness that leaves the decisions to the model', url: 'https://microsoft.github.io/FreeHand/', code: 'https://github.com/microsoft/FreeHand', paper: 'https://arxiv.org/abs/2612.02442', color: '#f2641f' }
   ];
   var MORE = 'More AgentOpt projects are on the way.';
 
@@ -77,7 +78,7 @@
     panel.className = 'aos-panel';
     panel.setAttribute('role', 'menu');
     panel.setAttribute('aria-label', 'AgentOpt series');
-    panel.innerHTML = '<div class="aos-head"><b>The AgentOpt series</b><small>Optimizing every part of an agent system</small></div>' +
+    panel.innerHTML = '<div class="aos-head"><b>The AgentOpt series</b><small>Optimizing every part of an agent system: skills, environments, evaluators and harnesses</small></div>' +
       items + '<div class="aos-more">' + MORE + '</div>';
     document.body.appendChild(panel);
     root._panel = panel;
