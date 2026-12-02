@@ -4,8 +4,10 @@
  * To add a project, edit PROJECTS and copy this file to every site.
  */
 (function () {
-  var PROJECTS = [
+  var PROJECTS = [  // chronological (arXiv submission order)
+    { name: 'SkillLens', mark: 'SL', what: 'Studies what makes model-generated skills useful, from experience to extraction to use', url: 'https://microsoft.github.io/SkillLens/', code: 'https://github.com/microsoft/SkillLens', paper: 'https://arxiv.org/abs/2605.23899', color: '#0284c7' },
     { name: 'SkillOpt', what: 'Trains reusable natural-language skills for frozen agents', url: 'https://microsoft.github.io/SkillOpt/', code: 'https://github.com/microsoft/SkillOpt', paper: 'https://arxiv.org/abs/2605.23904', color: '#7c3aed' },
+    { name: 'Resource2Skill', mark: 'R2', what: 'Distills human tutorials and resources into executable agent skills', url: 'https://microsoft.github.io/Resource2Skill/', code: 'https://github.com/microsoft/Resource2Skill', paper: 'https://arxiv.org/abs/2606.29538', color: '#db2777' },
     { name: 'EnvOpt', what: 'Builds the training environments an agent needs', url: 'https://microsoft.github.io/EnvOpt/', code: 'https://github.com/microsoft/EnvOpt', paper: 'https://arxiv.org/abs/2611.41901', color: '#2563eb' },
     { name: 'EvalOpt', what: 'Evolves evaluators for open-ended tasks from human feedback', url: 'https://microsoft.github.io/EvalOpt/', code: 'https://github.com/microsoft/EvalOpt', paper: 'https://arxiv.org/abs/2612.02431', color: '#1e9f74' },
     { name: 'Freehand', what: 'An agent harness that leaves the decisions to the model', url: 'https://microsoft.github.io/FreeHand/', code: 'https://github.com/microsoft/FreeHand', paper: 'https://arxiv.org/abs/2612.02442', color: '#f2641f' }
@@ -26,16 +28,17 @@
     '.aos-dots i{width:6px;height:6px;border-radius:50%;display:block}' +
     '.aos-chev{width:10px;height:10px;transition:transform .18s;opacity:.7}' +
     '.aos.open .aos-chev{transform:rotate(180deg)}' +
-    '.aos-panel{position:fixed;z-index:2147483000;width:380px;max-width:calc(100vw - 24px);box-sizing:border-box;padding:10px;border:1px solid rgba(148,163,184,.35);border-radius:16px;background:#fff;color:#0f172a;box-shadow:0 18px 48px rgba(15,23,42,.16),0 2px 6px rgba(15,23,42,.06);opacity:0;visibility:hidden;transform:translateY(-6px);transition:opacity .16s,transform .16s,visibility 0s .16s;text-align:left;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Inter,sans-serif}' +
+    '.aos-panel{position:fixed;overflow-y:auto;overscroll-behavior:contain;z-index:2147483000;width:380px;max-width:calc(100vw - 24px);box-sizing:border-box;padding:8px 10px;border:1px solid rgba(148,163,184,.35);border-radius:16px;background:#fff;color:#0f172a;box-shadow:0 18px 48px rgba(15,23,42,.16),0 2px 6px rgba(15,23,42,.06);opacity:0;visibility:hidden;transform:translateY(-6px);transition:opacity .16s,transform .16s,visibility 0s .16s;text-align:left;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Inter,sans-serif}' +
+    '.aos-panel.aos-scroll{-webkit-mask-image:linear-gradient(#000 calc(100% - 28px),transparent);mask-image:linear-gradient(#000 calc(100% - 28px),transparent)}.aos-panel.aos-scroll.aos-end{-webkit-mask-image:none;mask-image:none}' +
     '.aos-panel.open{opacity:1;visibility:visible;transform:none;transition:opacity .16s,transform .16s}' +
     '.aos-panel:before{content:"";position:absolute;left:0;right:0;top:-18px;height:18px}' +
-        '.aos-head{padding:6px 10px 10px;border-bottom:1px solid #f1f5f9;margin-bottom:6px}' +
+        '.aos-head{padding:4px 10px 8px;border-bottom:1px solid #f1f5f9;margin-bottom:4px}' +
     '.aos-head b{display:block;font-size:15px;font-weight:700;color:#0f172a;white-space:nowrap}' +
     '.aos-head small{display:block;margin-top:2px;font-size:12.5px;line-height:1.45;color:#64748b}' +
-    '.aos-item{display:flex;gap:12px;align-items:flex-start;padding:10px;border-radius:11px;border:1px solid transparent;text-decoration:none!important;color:inherit!important;transition:background .12s}' +
+    '.aos-item{display:flex;gap:12px;align-items:flex-start;padding:6px 10px;border-radius:11px;border:1px solid transparent;text-decoration:none!important;color:inherit!important;transition:background .12s}' +
     '.aos-item:not(.cur):hover{background:#f8fafc}' +
     '.aos-title{color:inherit!important;text-decoration:none!important}.aos-title:hover b{text-decoration:underline}' +
-    '.aos-links{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px;font-size:12.5px;font-weight:600}' +
+    '.aos-links{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:4px;font-size:12.5px;font-weight:600}' +
     '.aos-links a{color:var(--aos-c,#334155)!important;text-decoration:none!important}.aos-links a:hover{text-decoration:underline!important}' +
     '.aos-soon{color:#94a3b8;font-weight:500}' +
     '.aos-item.cur{background:var(--aos-tint);border-color:var(--aos-line)}' +
@@ -44,11 +47,11 @@
     '.aos-name{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;font-size:15px;font-weight:700;line-height:1.25}' +
     '.aos-name b{font-weight:700}' +
     '.aos-tag{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:#fff;border:1px solid var(--aos-line);color:var(--aos-c)}' +
-    '.aos-what{margin-top:3px;font-size:13px;line-height:1.45;color:#475569;text-wrap:pretty}' +
-        '.aos-more{margin-top:6px;padding:10px 10px 4px;border-top:1px solid #f1f5f9;font-size:13px;color:#475569;font-style:italic;text-align:center}' +
+    '.aos-what{margin-top:2px;font-size:13px;line-height:1.4;color:#475569;text-wrap:pretty}' +
+        '.aos-more{margin-top:4px;padding:8px 10px 2px;border-top:1px solid #f1f5f9;font-size:13px;color:#475569;font-style:italic;text-align:center}' +
     '@media (max-width:640px){.aos-btn{height:32px;padding:0 10px;font-size:13px}.aos-btn .aos-label-long{display:none}}';
 
-  function initials(n) { return n.replace(/Opt$/, '').slice(0, 2); }
+  function initials(p) { return p.mark || p.name.replace(/Opt$/, '').slice(0, 2); }
 
   function build() {
     var root = document.createElement('div');
@@ -62,7 +65,7 @@
         (cur ? '' : '<a href="' + p.url + '">Project page</a>') +
         (p.paper ? '<a href="' + p.paper + '">arXiv</a>' : '<span class="aos-soon">Paper coming soon</span>') +
         '<a href="' + p.code + '">Code</a></span>';
-      var inner = '<span class="aos-mark" style="background:' + p.color + '">' + initials(p.name) + '</span>' +
+      var inner = '<span class="aos-mark" style="background:' + p.color + '">' + initials(p) + '</span>' +
         '<span class="aos-txt"><span class="aos-name">' +
         (cur ? '<b>' + p.name + '</b><span class="aos-tag">You are here</span>' : '<a class="aos-title" href="' + p.url + '"><b>' + p.name + '</b></a>') +
         '</span><span class="aos-what" style="display:block">' + p.what + '</span>' + links + '</span>';
@@ -78,7 +81,7 @@
     panel.className = 'aos-panel';
     panel.setAttribute('role', 'menu');
     panel.setAttribute('aria-label', 'AgentOpt series');
-    panel.innerHTML = '<div class="aos-head"><b>The AgentOpt series</b><small>Optimizing every part of an agent system: skills, environments, evaluators and harnesses</small></div>' +
+    panel.innerHTML = '<div class="aos-head"><b>The AgentOpt series</b><small>Optimizing every part of an agent system: skills, environments, evaluators and harnesses.</small></div>' +
       items + '<div class="aos-more">' + MORE + '</div>';
     document.body.appendChild(panel);
     root._panel = panel;
@@ -93,7 +96,14 @@
       panel.style.width = w + 'px';
       panel.style.left = Math.round(left) + 'px';
       panel.style.top = Math.round(r.bottom + 14) + 'px';
+      panel.style.maxHeight = Math.max(240, window.innerHeight - r.bottom - 26) + 'px';
+      requestAnimationFrame(edge);
     }
+    function edge() {
+      panel.classList.toggle('aos-scroll', panel.scrollHeight > panel.clientHeight + 2);
+      panel.classList.toggle('aos-end', panel.scrollTop + panel.clientHeight >= panel.scrollHeight - 2);
+    }
+    panel.addEventListener('scroll', edge, { passive: true });
     function set(open) {
       clearTimeout(timer);
       if (open) place();
