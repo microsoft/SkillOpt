@@ -309,6 +309,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   be joined are now rolled out one by one, each into its own folder because
   ALFWorld resumes from an existing `results.jsonl`. Anything that could be
   joined before still runs as one rollout (#466).
+- `openai_chat` targets that use the Responses API (`gpt-5.4-pro`, the
+  `*-codex` models, `codex-mini`) return tool calls as objects, like Chat
+  Completions. They were plain dicts, so OfficeQA's tool loop failed with
+  `'dict' object has no attribute 'model_dump'` and every item that called a
+  tool scored 0 (#494).
 - Reject duplicate and overlapping IDs while materializing SearchQA manifests
   (thanks @zixuanguo786-ctrl, #105).
 - Make JSON-array extraction robust to unmatched braces and keep malformed
