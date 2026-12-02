@@ -363,7 +363,7 @@ def _edit_sources_md(edit) -> str:
 _ABLATION_EDIT_CHARS = 80
 
 
-def _edit_ablation_md(rows: object) -> List[str]:
+def _edit_ablation_md(rows: object, *, heading_level: int) -> List[str]:
     """Render one trial's leave-one-out edit ablation as a Markdown table."""
     if not isinstance(rows, list):
         return []
@@ -371,7 +371,7 @@ def _edit_ablation_md(rows: object) -> List[str]:
     if not rows:
         return []
     lines = [
-        "#### Leave-one-out edit ablation",
+        f"{'#' * heading_level} Leave-one-out edit ablation",
         "",
         "_Observed change on one replay, not a causal attribution. \"With\" is "
         "the replay that passed the gate, so it is selected for scoring high; "
@@ -416,6 +416,42 @@ def _edit_ablation_md(rows: object) -> List[str]:
             f"| {observed} | {changes} |"
         )
     lines.append("")
+    return lines
+
+
+def _render_gate_trials_md(trials: List[dict], *, heading_level: int = 3) -> List[str]:
+    """Render held-out comparisons without changing their owning report."""
+    lines: List[str] = []
+    for trial in trials:
+        target = _markdown_table_text(trial.get("target", "candidate"))
+        accepted = bool(trial.get("accepted", False))
+        blocked = bool(trial.get("blocked_by_regression", False))
+        decision = "accepted" if accepted else "rejected"
+        if blocked:
+            decision += " (task regression)"
+        baseline = _report_score(trial.get("baseline_score"))
+        candidate = _report_score(trial.get("candidate_score"))
+        lines.append(
+            f"{'#' * heading_level} `{target}` candidate — {decision} "
+            f"({baseline} → {candidate})"
+        )
+        lines.append("")
+        lines.append("| Task | Tags | Baseline | Candidate | Change |")
+        lines.append("|---|---|---:|---:|---|")
+        for delta in trial.get("task_deltas", []):
+            task_id = _markdown_table_text(delta.get("task_id", ""))
+            tags = _markdown_table_text(
+                ", ".join(str(tag) for tag in delta.get("tags", [])) or "—"
+            )
+            baseline_score = _report_score(delta.get("baseline_score"))
+            candidate_score = _report_score(delta.get("candidate_score"))
+            status = _markdown_table_text(delta.get("status", "unchanged"))
+            lines.append(
+                f"| `{task_id}` | {tags} | {baseline_score} "
+                f"| {candidate_score} | {status} |"
+            )
+        lines.append("")
+        lines.extend(_edit_ablation_md(trial.get("edit_ablation"), heading_level=heading_level + 1))
     return lines
 
 
@@ -466,36 +502,7 @@ def _render_report_md(report: SleepReport, cfg: SleepConfig) -> str:
             "they do not establish that a particular edit caused the change._"
         )
         lines.append("")
-        for trial in report.gate_trials:
-            target = _markdown_table_text(trial.get("target", "candidate"))
-            accepted = bool(trial.get("accepted", False))
-            blocked = bool(trial.get("blocked_by_regression", False))
-            decision = "accepted" if accepted else "rejected"
-            if blocked:
-                decision += " (task regression)"
-            baseline = _report_score(trial.get("baseline_score"))
-            candidate = _report_score(trial.get("candidate_score"))
-            lines.append(
-                f"### `{target}` candidate — {decision} "
-                f"({baseline} → {candidate})"
-            )
-            lines.append("")
-            lines.append("| Task | Tags | Baseline | Candidate | Change |")
-            lines.append("|---|---|---:|---:|---|")
-            for delta in trial.get("task_deltas", []):
-                task_id = _markdown_table_text(delta.get("task_id", ""))
-                tags = _markdown_table_text(
-                    ", ".join(str(tag) for tag in delta.get("tags", [])) or "—"
-                )
-                baseline_score = _report_score(delta.get("baseline_score"))
-                candidate_score = _report_score(delta.get("candidate_score"))
-                status = _markdown_table_text(delta.get("status", "unchanged"))
-                lines.append(
-                    f"| `{task_id}` | {tags} | {baseline_score} "
-                    f"| {candidate_score} | {status} |"
-                )
-            lines.append("")
-            lines.extend(_edit_ablation_md(trial.get("edit_ablation")))
+        lines.extend(_render_gate_trials_md(report.gate_trials))
     if any((report.edits, report.rejected_edits, report.unmatched_edits)):
         lines.append(
             "_Edit source IDs list the task evidence supplied to reflection; "
@@ -585,6 +592,12 @@ def _render_report_md(report: SleepReport, cfg: SleepConfig) -> str:
                 f"| `{name}` | **{decision}**{reason} | {group_gate} "
                 f"| {g.n_tasks} | {scores} | {edits} |")
         lines.append("")
+        for group in report.skill_groups:
+            if group.gate_trials:
+                name = _markdown_table_text(group.skill_name or "_(no skill name)_")
+                lines.append(f"### `{name}` held-out task changes")
+                lines.append("")
+                lines.extend(_render_gate_trials_md(group.gate_trials, heading_level=4))
     if report.notes:
         lines.append("## Notes")
         for n in report.notes:
@@ -1084,7 +1097,6 @@ def run_sleep_cycle(
     report.edits = result.applied_edits
     report.rejected_edits = result.rejected_edits
     report.unmatched_edits = result.unmatched_edits
-    report.gate_trials = redact_secrets(getattr(result, "gate_trials", []))
 
     # ── held-out test measure (write-only; the gate never reads it) ──────
     # consolidate() holds the test split out entirely and documents that the
@@ -1188,15 +1200,6 @@ def run_sleep_cycle(
                 outcome = skipped_groups.get(name) or consolidated_groups.get(name)
                 if outcome is not None:
                     group_outcomes[name] = outcome
-            group_rows = skill_group_reports(group_outcomes)
-            # Skill hints and isolated backend failures are both untrusted
-            # free text. Scrub them before either report.json or report.md is
-            # rendered so staging cannot turn a failed call into a credential
-            # leak.
-            for row in group_rows:
-                row.skill_name = str(redact_secrets(row.skill_name))
-                row.reason = str(redact_secrets(row.reason))
-            report.skill_groups = group_rows
 
     # ── 4c. deferred edit ablation (report-only) ─────────────────────────
     # Every decision of the night is final here. The replays below are
@@ -1213,7 +1216,15 @@ def run_sleep_cycle(
         except CursorBackendError:
             _discard_unstaged_evidence(staging_dir_pre)
             raise
-        report.gate_trials = redact_secrets(getattr(result, "gate_trials", []))
+
+    # Deferred ablations add evidence to the original trial dictionaries.
+    # Copy and scrub the completed trials before rendering any report.
+    report.gate_trials = redact_secrets(getattr(result, "gate_trials", []))
+    report.skill_groups = skill_group_reports(group_outcomes)
+    for row in report.skill_groups:
+        row.skill_name = str(redact_secrets(row.skill_name))
+        row.reason = str(redact_secrets(row.reason))
+        row.gate_trials = redact_secrets(row.gate_trials)
 
     isolation_modes = _claude_isolation_modes(backend)
     for role, modes in isolation_modes.items():
@@ -1327,6 +1338,7 @@ def run_sleep_cycle(
                             getattr(result, "holdout_detail", [])
                         ),
                         "gate_trials": report.gate_trials,
+                        "skill_groups": [row.to_dict() for row in report.skill_groups],
                     }),
                     _fh,
                     indent=2,
