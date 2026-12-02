@@ -13,6 +13,7 @@
     { name: 'Freehand', what: 'An agent harness that leaves the decisions to the model', url: 'https://microsoft.github.io/FreeHand/', code: 'https://github.com/microsoft/FreeHand', paper: 'https://arxiv.org/abs/2612.02442', color: '#f2641f' }
   ];
   var MORE = 'More AgentOpt projects are on the way.';
+  var HOME = 'https://microsoft.github.io/SkillOpt/agentopt/';
 
   var me = document.currentScript || document.querySelector('script[data-agentopt-series]') ||
     document.querySelector('script[src*="agentopt-series"]');
@@ -34,6 +35,7 @@
     '.aos-panel:before{content:"";position:absolute;left:0;right:0;top:-18px;height:18px}' +
         '.aos-head{padding:4px 10px 8px;border-bottom:1px solid #f1f5f9;margin-bottom:4px}' +
     '.aos-head b{display:block;font-size:15px;font-weight:700;color:#0f172a;white-space:nowrap}' +
+    '.aos-home{display:flex;align-items:baseline;justify-content:space-between;gap:10px;text-decoration:none!important;color:inherit!important}.aos-home span{font-size:12.5px;font-weight:650;color:#4f46e5}.aos-home:hover span{text-decoration:underline}' +
     '.aos-head small{display:block;margin-top:2px;font-size:12.5px;line-height:1.45;color:#64748b}' +
     '.aos-item{display:flex;gap:12px;align-items:flex-start;padding:6px 10px;border-radius:11px;border:1px solid transparent;text-decoration:none!important;color:inherit!important;transition:background .12s}' +
     '.aos-item:not(.cur):hover{background:#f8fafc}' +
@@ -81,7 +83,7 @@
     panel.className = 'aos-panel';
     panel.setAttribute('role', 'menu');
     panel.setAttribute('aria-label', 'AgentOpt series');
-    panel.innerHTML = '<div class="aos-head"><b>The AgentOpt series</b><small>Optimizing every part of an agent system: skills, environments, evaluators and harnesses.</small></div>' +
+    panel.innerHTML = '<div class="aos-head"><a class="aos-home" href="' + HOME + '"><b>The AgentOpt series</b><span>Overview →</span></a><small>Optimizing every part of an agent system: skills, environments, evaluators and harnesses.</small></div>' +
       items + '<div class="aos-more">' + MORE + '</div>';
     document.body.appendChild(panel);
     root._panel = panel;
