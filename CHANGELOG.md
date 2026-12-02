@@ -154,6 +154,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- The SpreadsheetBench ReAct agent keeps going when a tool call's arguments are
+  valid JSON that is not an object, such as `["echo hello"]`, `"echo hello"` or
+  `null`. Such arguments raised an AttributeError in the tool loop, which ended
+  the attempt and reported `agent-error` as the failure reason. They are now
+  treated like unparsable arguments (thanks @Shizoqua).
 - `scripts/train.py` accepts `--slow_update_gate_with_selection`. The config key
   `optimizer.slow_update_gate_with_selection` exists, but the flag was never
   added, so `--slow_update_gate_with_selection true` failed with an
