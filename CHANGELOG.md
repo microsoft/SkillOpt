@@ -154,6 +154,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
+  preserves the transcript harvest cursor so the next harvest can still read
+  sessions that arrived before the replay.
 - `scripts/train.py` accepts `--slow_update_gate_with_selection`. The config key
   `optimizer.slow_update_gate_with_selection` exists, but the flag was never
   added, so `--slow_update_gate_with_selection true` failed with an
