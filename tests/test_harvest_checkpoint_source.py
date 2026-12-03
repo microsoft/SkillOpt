@@ -132,6 +132,33 @@ def test_second_source_run_does_not_hide_the_first_sources_sessions(tmp_path):
     assert state.last_harvest_for(proj, "claude") is None
 
 
+@pytest.mark.parametrize("empty", [True, False], ids=["empty", "nonempty"])
+def test_tasks_file_run_leaves_unread_sessions_for_the_next_harvest(tmp_path, empty):
+    from skillopt_sleep.__main__ import main
+    from skillopt_sleep.cycle import run_sleep_cycle
+
+    project = tmp_path / "proj"
+    project.mkdir()
+    claude_home = tmp_path / ".claude"
+    _write_claude_session(str(claude_home / "projects"), "unread", str(project))
+    cfg = _cfg(str(project), str(claude_home), str(tmp_path / ".cursor"), "claude")
+    state = SleepState.load(cfg.state_path)
+    previous = "2020-01-01T00:00:00"
+    state.set_last_harvest(str(project), previous, "claude")
+    state.save()
+    tasks_file = tmp_path / "tasks.json"
+    tasks = [] if empty else [{"id": "reviewed", "project": str(project), "intent": "Summarize the changelog"}]
+    tasks_file.write_text(json.dumps({"reviewed": True, "tasks": tasks}), encoding="utf-8")
+
+    assert main(["run", "--project", str(project), "--claude-home", str(claude_home),
+                 "--backend", "mock", "--tasks-file", str(tasks_file)]) == 0
+
+    state = SleepState.load(cfg.state_path)
+    assert state.night == 1
+    assert run_sleep_cycle(cfg, dry_run=True).report.n_sessions == 1
+    assert state.last_harvest_for(str(project), "claude") == previous
+
+
 def test_a_source_still_skips_what_it_already_harvested(tmp_path):
     from skillopt_sleep.cycle import run_sleep_cycle
 
@@ -149,6 +176,31 @@ def test_a_source_still_skips_what_it_already_harvested(tmp_path):
 
     # its own cursor advanced: the same session is not harvested twice
     assert run_sleep_cycle(claude, dry_run=True).report.n_sessions == 0
+
+
+@pytest.mark.parametrize("from_file", [True, False], ids=["reviewed-file", "harvested-snapshot"])
+def test_handoff_checkpoints_only_its_own_harvest(tmp_path, from_file):
+    from skillopt_sleep.__main__ import main
+    from skillopt_sleep.handoff_backend import HandoffBackend
+
+    project = tmp_path / "proj"
+    handoff = project / ".skillopt-sleep-handoff"
+    handoff.mkdir(parents=True)
+    cfg = _cfg(str(project), str(tmp_path / ".claude"), str(tmp_path / ".cursor"), "claude")
+    args = ["run", "--backend", "handoff", "--project", str(project),
+            "--claude-home", cfg.get("claude_home")]
+    tasks_file = handoff / "tasks.json"
+    task = {"id": "one", "project": str(project), "intent": "Summarize the changelog"}
+    tasks_file.write_text(json.dumps({"reviewed": from_file, "tasks": [task]}), encoding="utf-8")
+    if from_file:
+        args.extend(["--tasks-file", str(tasks_file)])
+
+    with mock.patch.object(HandoffBackend, "_call", return_value="[]"):
+        assert main(args) == 0
+
+    state = SleepState.load(cfg.state_path)
+    assert state.night == 1
+    assert (state.last_harvest_for(str(project), "claude") is None) == from_file
 
 
 # ── source spelling (follow-up to #354) ─────────────────────────────────────

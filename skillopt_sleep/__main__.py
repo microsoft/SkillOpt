@@ -526,7 +526,10 @@ def _run_handoff(cfg, args, *, seed_tasks, task_meta: Dict[str, Any], dry: bool)
                 return rc
     outcome = None
     try:
-        outcome = run_sleep_cycle(cfg, seed_tasks=tasks, dry_run=dry, backend=backend)
+        outcome = run_sleep_cycle(
+            cfg, seed_tasks=tasks, seed_tasks_from_harvest=seed_tasks is None,
+            dry_run=dry, backend=backend,
+        )
     except PendingCalls:
         pass
     if backend.pending:
