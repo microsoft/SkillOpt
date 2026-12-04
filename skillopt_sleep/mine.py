@@ -194,6 +194,7 @@ def heuristic_mine(
             context = "Follow-up constraints from the same session:\n- " + "\n- ".join(
                 _short(p, 200) for p in d.user_prompts[1:4]
             )
+            context = _short(context, 600)
         tags = []
         if d.tools_used:
             tags.append("tools:" + "+".join(d.tools_used[:4]))
@@ -205,7 +206,7 @@ def heuristic_mine(
                 id=_tid(d.project, intent),
                 project=d.project,
                 intent=_short(intent, 800),
-                context_excerpt=_short(context, 600),
+                context_excerpt=context,
                 attempted_solution=_short(attempted, 600),
                 outcome=outcome,
                 reference_kind="none",
@@ -213,6 +214,7 @@ def heuristic_mine(
                 tags=tags,
                 source_sessions=[d.session_id],
                 skill_hint=session_skill_hint(d),
+                context_by_session={d.session_id: context} if context else {},
             )
         )
         if len(tasks) >= max_tasks:
@@ -230,6 +232,7 @@ def dedup_tasks(tasks: List[TaskRecord]) -> List[TaskRecord]:
         if t.id in by_id:
             ex = by_id[t.id]
             ex.source_sessions = list(dict.fromkeys(ex.source_sessions + t.source_sessions))
+            ex.context_by_session = ex.context_by_session | t.context_by_session
             # prefer a resolved outcome if either session resolved it
             order = {"success": 3, "fail": 2, "mixed": 1, "unknown": 0}
             if order.get(t.outcome, 0) > order.get(ex.outcome, 0):
