@@ -232,7 +232,7 @@ The **meta skill** is a note the optimizer keeps for itself, not for the executo
 
 ### The four variants we compared
 
-```
+```markdown
 | Variant            | Check each edit on dev? | End-of-epoch slow update       |
 |--------------------|-------------------------|--------------------------------|
 | Gated              | yes                     | must also pass the check       |
@@ -260,7 +260,7 @@ The **meta skill** is a note the optimizer keeps for itself, not for the executo
 
 No skill: **68.0% (398/585)**
 
-```
+```markdown
 | Variant            | Best skill (step)          | Last skill         |
 |--------------------|----------------------------|--------------------|
 | Gated              | 84.6% (495/585) (step 8)   | = Best             |
@@ -273,7 +273,7 @@ No skill: **68.0% (398/585)**
 
 No skill: **24.1% (141/585)**
 
-```
+```markdown
 | Variant            | Best skill (step)          | Last skill         |
 |--------------------|----------------------------|--------------------|
 | Gated              | 30.9% (181/585) (step 6)   | = Best             |
@@ -286,7 +286,7 @@ No skill: **24.1% (141/585)**
 
 No skill: **24.1% (141/585)**
 
-```
+```markdown
 | Variant            | Best skill (step)          | Last skill         |
 |--------------------|----------------------------|--------------------|
 | Gated              | 25.8% (151/585) (step 9)   | = Best             |
@@ -350,7 +350,7 @@ Starting from Accept Every Edit, the **Simplified** loop:
 
 Side by side, for one run:
 
-```
+```markdown
 | Per run                         | Full loop (Accept Every Edit)        | Simplified                  |
 |---------------------------------|--------------------------------------|-----------------------------|
 | Training steps                  | 12 (4 epochs x 3)                    | 6 (2 epochs x 3)            |
@@ -365,7 +365,7 @@ It is all controlled by config switches. The new one, `evaluation.selection_epoc
 
 For Qwen3.8-27B / Qwen3.8-27B with thinking off:
 
-```
+```markdown
 | Metric                                         | Accept Every Edit (12 steps) | Simplified (6 steps) | Change |
 |------------------------------------------------|------------------------------|----------------------|--------|
 | Agent episodes in training (train + dev runs)  | 1,449                        | 351                  | -76%   |
@@ -377,7 +377,7 @@ The 351 episodes are 180 training attempts (two passes over the 90 tasks) plus t
 
 ### Results
 
-```
+```markdown
 | Executor / optimizer (thinking)   | No skill          | Simplified (Last)  | Accept Every Edit (Last, 12 steps) |
 |-----------------------------------|-------------------|--------------------|------------------------------------|
 | Qwen3.8-27B off / Qwen3.8-27B off | 68.0% (398/585)   | 85.5% (500/585)    | 87.5% (512/585)                    |
@@ -459,7 +459,7 @@ A few caveats:
 
 ## Appendix: model call settings
 
-```
+```markdown
 | Field                              | Qwen3.8-27B (thinking off)    | Qwen3.5-4B (thinking on)      |
 |------------------------------------|-------------------------------|-------------------------------|
 | enable_thinking                    | false                         | true                          |
