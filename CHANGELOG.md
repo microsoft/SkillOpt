@@ -154,6 +154,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- The success analyst sees the trajectory memory when a step buffer is present.
+  `run_success_analyst_minibatch` built its previous-steps context as the step
+  buffer or the trajectory memory, so the memory was dropped whenever a step
+  buffer was set. The failure analyst always keeps both. Both analysts now build
+  the same context, the step buffer first (thanks @Shizoqua).
 - `scripts/train.py` accepts `--slow_update_gate_with_selection`. The config key
   `optimizer.slow_update_gate_with_selection` exists, but the flag was never
   added, so `--slow_update_gate_with_selection true` failed with an
