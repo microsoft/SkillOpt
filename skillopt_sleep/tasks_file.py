@@ -7,7 +7,7 @@ import sys
 from typing import Any, Dict, List, Tuple
 
 from skillopt_sleep.judges import validate_checks
-from skillopt_sleep.mine import assign_splits, normalize_legacy_split
+from skillopt_sleep.mine import assign_splits, normalize_task_split
 from skillopt_sleep.types import TaskRecord
 
 
@@ -48,7 +48,7 @@ def _normalize_tasks(
     seed: int,
 ) -> List[TaskRecord]:
     for task in tasks:
-        task.split = normalize_legacy_split(task.split or "train")
+        task.split = normalize_task_split(task)
     if len(tasks) >= 2 and not any(task.split in {"val", "test"} for task in tasks):
         tasks = assign_splits(tasks, holdout_fraction=holdout_fraction, seed=seed)
     return tasks
