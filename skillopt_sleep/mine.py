@@ -383,6 +383,13 @@ def normalize_legacy_split(value: str) -> str:
     return {"replay": "train", "holdout": "val"}.get(value, value)
 
 
+def normalize_task_split(task: TaskRecord) -> str:
+    """Keep dream tasks in training, including when reusing saved splits."""
+    if task.origin == "dream":
+        return "train"
+    return normalize_legacy_split(task.split or "train")
+
+
 def mine(
     digests: List[SessionDigest],
     *,
