@@ -34,7 +34,7 @@ from typing import Any, Dict
 
 from skillopt_sleep.backend import CursorBackendError
 from skillopt_sleep.config import ConfigError, load_config
-from skillopt_sleep.cycle import _one_line_display_text, run_sleep_cycle
+from skillopt_sleep.cycle import _one_line_display_text, _resolve_split_fractions, run_sleep_cycle
 from skillopt_sleep.harvest import format_harvest_note
 from skillopt_sleep.harvest_sources import harvest_for_config, normalize_transcript_source
 from skillopt_sleep.mine import mine
@@ -454,12 +454,14 @@ def _handoff_mine_and_pin(cfg, args, backend, snapshot: str, dry: bool):
             )
         except Exception:
             llm_miner = None
+    val_fraction, test_fraction = _resolve_split_fractions(cfg)
     try:
         tasks = mine(
             digests,
             max_tasks=max_tasks,
             candidate_limit=candidate_limit,
-            holdout_fraction=cfg.get("holdout_fraction", 0.34),
+            val_fraction=val_fraction,
+            test_fraction=test_fraction,
             seed=cfg.get("seed", 42),
             llm_miner=llm_miner,
             target_skill_text=target_skill_text,
@@ -798,11 +800,13 @@ def cmd_harvest(args) -> int:
     if cfg.get("target_task_filter", True) and target_skill_text:
         candidate_limit = max(max_tasks, max_tasks * 3)
     digests = harvest_for_config(cfg, limit=session_limit, stats=harvest_stats)
+    val_fraction, test_fraction = _resolve_split_fractions(cfg)
     tasks = mine(
         digests,
         max_tasks=max_tasks,
         candidate_limit=candidate_limit,
-        holdout_fraction=cfg.get("holdout_fraction", 0.34),
+        val_fraction=val_fraction,
+        test_fraction=test_fraction,
         seed=cfg.get("seed", 42),
         target_skill_text=target_skill_text,
         target_skill_path=target_skill_path,
