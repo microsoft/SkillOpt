@@ -1106,6 +1106,58 @@ class ReflACTTrainer:
         # scoring are unconditional below) but force-accepts every candidate
         # instead of gating it; final skill is chosen manually afterwards.
         use_gate = cfg.get("use_gate", True) is not False
+        # `selection_epoch_end_only=True` (needs use_gate=False): skip the
+        # per-step selection rollout except on the last step of each epoch.
+        # Skipped candidates are accepted without a score; Best is not updated
+        # on those steps, so the run is meant to ship the Last skill.
+        selection_epoch_end_only = bool(cfg.get("selection_epoch_end_only", False))
+        if selection_epoch_end_only and use_gate:
+            raise ValueError(
+                "evaluation.selection_epoch_end_only=true requires "
+                "evaluation.use_gate=false"
+            )
+        # `smoke_gate_size>0` (needs use_gate=false): every step first runs the
+        # candidate on a fixed, seeded subset of the selection set and rejects
+        # it if that subset's hard score drops by more than
+        # `smoke_gate_max_drop` against the current skill's subset score.
+        smoke_gate_size = int(cfg.get("smoke_gate_size", 0) or 0)
+        smoke_gate_max_drop = float(cfg.get("smoke_gate_max_drop", 0.1))
+        smoke_items: list = []
+        smoke_ids: set[str] = set()
+        smoke_ref: float | None = None
+        if smoke_gate_size > 0:
+            if use_gate:
+                raise ValueError(
+                    "evaluation.smoke_gate_size>0 requires evaluation.use_gate=false"
+                )
+            full_sel_env, _ = _build_eval_env(
+                split="valid_seen", env_num=cfg["sel_env_num"], seed=seed,
+            )
+            if not isinstance(full_sel_env, list):
+                raise TypeError(
+                    "evaluation.smoke_gate_size needs a list-based eval env "
+                    f"(got {type(full_sel_env).__name__})"
+                )
+            if smoke_gate_size >= len(full_sel_env):
+                raise ValueError(
+                    f"evaluation.smoke_gate_size={smoke_gate_size} must be smaller "
+                    f"than the selection set ({len(full_sel_env)})"
+                )
+            smoke_items = random.Random(seed).sample(full_sel_env, smoke_gate_size)
+            smoke_ids = {str(item["id"]) for item in smoke_items}
+            for rec in reversed(history):
+                if rec.get("smoke_ref") is not None:
+                    smoke_ref = float(rec["smoke_ref"])
+                    break
+
+        def _smoke_score(results: list) -> float:
+            sub = [r for r in results if str(r["id"]) in smoke_ids]
+            if len(sub) != smoke_gate_size:
+                raise RuntimeError(
+                    f"smoke gate: expected {smoke_gate_size} smoke results, got {len(sub)}"
+                )
+            return compute_score(sub)[0]
+
         gate_metric = str(cfg.get("gate_metric", "hard")).strip().lower()
         if gate_metric not in {"hard", "soft", "mixed"}:
             raise ValueError(
@@ -1170,6 +1222,8 @@ class ReflACTTrainer:
             baseline_dir = os.path.join(out_root, "selection_eval_baseline")
             baseline_results = adapter.rollout(sel_env, skill_init, baseline_dir)
             baseline_hard, baseline_soft = compute_score(baseline_results)
+            if smoke_gate_size > 0:
+                smoke_ref = _smoke_score(baseline_results)
             current_score = select_gate_score(
                 baseline_hard, baseline_soft, gate_metric, gate_mixed_weight,
                 skill_content=skill_init,
@@ -1187,6 +1241,16 @@ class ReflACTTrainer:
                 f"  [baseline result] selection hard={baseline_hard:.4f} "
                 f"soft={baseline_soft:.4f} "
                 f"gate[{gate_metric}]={current_score:.4f}"
+            )
+
+        if smoke_gate_size > 0:
+            if smoke_ref is None:
+                base_path = os.path.join(out_root, "selection_eval_baseline", "results.jsonl")
+                with open(base_path, encoding="utf-8") as f:
+                    smoke_ref = _smoke_score([json.loads(line) for line in f if line.strip()])
+            print(
+                f"  [smoke gate] size={smoke_gate_size} max_drop={smoke_gate_max_drop} "
+                f"ref(current skill)={smoke_ref:.4f} ids={sorted(smoke_ids)}"
             )
 
         # ── Training loop ────────────────────────────────────────────────
@@ -1590,122 +1654,177 @@ class ReflACTTrainer:
 
                 # ⑥ EVALUATE ───────────────────────────────────────────────
                 t_phase = time.time()
-                if cand_hash in sel_cache:
-                    cand_hard, cand_soft = sel_cache[cand_hash]
+                smoke_rejected = False
+                if smoke_gate_size > 0:
+                    smoke_results = adapter.rollout(
+                        list(smoke_items), candidate_skill,
+                        os.path.join(step_dir, "smoke_eval"),
+                    )
+                    smoke_cand = _smoke_score(smoke_results)
+                    step_rec["smoke_hard"] = smoke_cand
+                    step_rec["smoke_ref_before"] = smoke_ref
+                    smoke_rejected = smoke_cand < smoke_ref - smoke_gate_max_drop - 1e-9
+                    if not smoke_rejected:
+                        smoke_ref = smoke_cand
+                    step_rec["smoke_ref"] = smoke_ref
                     print(
-                        f"    [6/6 EVALUATE] "
-                        f"cache hit {cand_hash}: hard={cand_hard:.4f}"
+                        f"    [6/6 EVALUATE] smoke ({smoke_gate_size} val tasks) "
+                        f"hard={smoke_cand:.4f} vs current={step_rec['smoke_ref_before']:.4f} "
+                        f"(max drop {smoke_gate_max_drop}) -> "
+                        + ("REJECT" if smoke_rejected else "pass")
                     )
-                else:
-                    sel_env, sel_n = _build_eval_env(
-                        split="valid_seen",
-                        env_num=cfg["sel_env_num"],
-                        seed=seed,
+                if smoke_rejected:
+                    step_rec["selection_hard"] = None
+                    step_rec["selection_soft"] = None
+                    step_rec["gate_metric"] = gate_metric
+                    cand_gate_score = step_rec["smoke_hard"]
+                    step_rec["candidate_gate_score"] = cand_gate_score
+                    step_rec["action"] = "smoke_reject"
+                    if use_skill_aware:
+                        current_skill = _flush_skill_aware_appendix(
+                            current_skill, all_raw_patches, step_rec, step_dir, cfg,
+                        )
+                    print(
+                        "    [6/6 EVALUATE] SMOKE-REJECT -> candidate dropped, "
+                        "current skill kept (full selection skipped)"
                     )
-                    print(f"    [6/6 EVALUATE] selection items={sel_n}")
-                    sel_eval_dir = os.path.join(step_dir, "selection_eval")
-                    sel_results = adapter.rollout(sel_env, candidate_skill, sel_eval_dir)
-                    cand_hard, cand_soft = compute_score(sel_results)
-                    sel_cache[cand_hash] = (cand_hard, cand_soft)
-
-                step_rec["selection_hard"] = cand_hard
-                step_rec["selection_soft"] = cand_soft
-
-                gate = evaluate_gate(
-                    candidate_skill=candidate_skill,
-                    cand_hard=cand_hard,
-                    current_skill=current_skill,
-                    current_score=current_score,
-                    best_skill=best_skill,
-                    best_score=best_score,
-                    best_step=best_step,
-                    global_step=global_step,
-                    cand_soft=cand_soft,
-                    metric=gate_metric,
-                    mixed_weight=gate_mixed_weight,
-                    use_semantic_density=use_semantic_density,
-                    semantic_density_weight=semantic_density_weight,
-                    leading_words=leading_words,
-                ) if use_gate else None
-                cand_gate_score = select_gate_score(
-                    cand_hard, cand_soft, gate_metric, gate_mixed_weight,
-                    skill_content=candidate_skill,
-                    use_semantic_density=use_semantic_density,
-                    semantic_density_weight=semantic_density_weight,
-                    leading_words=leading_words,
-                )
-                if not use_gate:
-                    # Validation ran (scores recorded above) but the gate is
-                    # disabled: force-accept the candidate as the new current
-                    # skill. Best-so-far is still tracked for convenience; the
-                    # final skill is selected manually from the trajectory.
-                    if cand_gate_score > best_score:
-                        fa_best_skill = candidate_skill
-                        fa_best_score = cand_gate_score
-                        fa_best_step = global_step
-                    else:
-                        fa_best_skill = best_skill
-                        fa_best_score = best_score
-                        fa_best_step = best_step
-                    gate = GateResult(
-                        action="force_accept",
-                        current_skill=candidate_skill,
-                        current_score=cand_gate_score,
-                        best_skill=fa_best_skill,
-                        best_score=fa_best_score,
-                        best_step=fa_best_step,
-                    )
-                step_rec["gate_metric"] = gate_metric
-                step_rec["candidate_gate_score"] = cand_gate_score
-                step_rec["action"] = gate.action
-                prev_current = current_score
-                prev_best = best_score
-                current_skill = gate.current_skill
-                current_score = gate.current_score
-                best_skill = gate.best_skill
-                best_score = gate.best_score
-                best_step = gate.best_step
-                if gate.action in {"accept", "accept_new_best", "force_accept"}:
-                    current_origin = f"step_{global_step:04d}"
-                if gate.action == "accept_new_best" or (
-                    gate.action == "force_accept" and best_step == global_step
+                elif (
+                    selection_epoch_end_only
+                    and step_in_epoch != steps_per_epoch - 1
                 ):
-                    best_origin = current_origin
-
-                if use_skill_aware:
-                    current_skill = _flush_skill_aware_appendix(
-                        current_skill, all_raw_patches, step_rec, step_dir, cfg,
-                    )
-
-                if gate_metric == "hard":
-                    score_label = f"hard={cand_hard:.4f}"
-                elif gate_metric == "soft":
-                    score_label = f"soft={cand_soft:.4f}"
-                else:
-                    score_label = (
-                        f"mixed[w={gate_mixed_weight}]={cand_gate_score:.4f} "
-                        f"(hard={cand_hard:.4f} soft={cand_soft:.4f})"
-                    )
-                if gate.action == "accept_new_best":
+                    step_rec["selection_hard"] = None
+                    step_rec["selection_soft"] = None
+                    step_rec["gate_metric"] = gate_metric
+                    step_rec["candidate_gate_score"] = None
+                    step_rec["action"] = "force_accept"
+                    step_rec["selection_skipped"] = True
+                    current_skill = candidate_skill
+                    current_origin = f"step_{global_step:04d}"
+                    if use_skill_aware:
+                        current_skill = _flush_skill_aware_appendix(
+                            current_skill, all_raw_patches, step_rec, step_dir, cfg,
+                        )
                     print(
-                        f"    [6/6 EVALUATE] ACCEPT (new best) "
-                        f"{score_label} > prev best {prev_best:.4f}"
-                    )
-                elif gate.action == "accept":
-                    print(
-                        f"    [6/6 EVALUATE] ACCEPT "
-                        f"{score_label} > current={prev_current:.4f}"
-                    )
-                elif gate.action == "force_accept":
-                    print(
-                        f"    [6/6 EVALUATE] FORCE-ACCEPT (gate disabled) "
-                        f"{score_label}"
+                        "    [6/6 EVALUATE] skipped (selection_epoch_end_only; "
+                        "not the last step of the epoch) -> accepted unscored"
                     )
                 else:
-                    print(
-                        f"    [6/6 EVALUATE] REJECT "
-                        f"{score_label} <= current={current_score:.4f}"
+                    if cand_hash in sel_cache:
+                        cand_hard, cand_soft = sel_cache[cand_hash]
+                        print(
+                            f"    [6/6 EVALUATE] "
+                            f"cache hit {cand_hash}: hard={cand_hard:.4f}"
+                        )
+                    else:
+                        sel_env, sel_n = _build_eval_env(
+                            split="valid_seen",
+                            env_num=cfg["sel_env_num"],
+                            seed=seed,
+                        )
+                        print(f"    [6/6 EVALUATE] selection items={sel_n}")
+                        sel_eval_dir = os.path.join(step_dir, "selection_eval")
+                        sel_results = adapter.rollout(sel_env, candidate_skill, sel_eval_dir)
+                        cand_hard, cand_soft = compute_score(sel_results)
+                        sel_cache[cand_hash] = (cand_hard, cand_soft)
+
+                    step_rec["selection_hard"] = cand_hard
+                    step_rec["selection_soft"] = cand_soft
+
+                    gate = evaluate_gate(
+                        candidate_skill=candidate_skill,
+                        cand_hard=cand_hard,
+                        current_skill=current_skill,
+                        current_score=current_score,
+                        best_skill=best_skill,
+                        best_score=best_score,
+                        best_step=best_step,
+                        global_step=global_step,
+                        cand_soft=cand_soft,
+                        metric=gate_metric,
+                        mixed_weight=gate_mixed_weight,
+                        use_semantic_density=use_semantic_density,
+                        semantic_density_weight=semantic_density_weight,
+                        leading_words=leading_words,
+                    ) if use_gate else None
+                    cand_gate_score = select_gate_score(
+                        cand_hard, cand_soft, gate_metric, gate_mixed_weight,
+                        skill_content=candidate_skill,
+                        use_semantic_density=use_semantic_density,
+                        semantic_density_weight=semantic_density_weight,
+                        leading_words=leading_words,
                     )
+                    if not use_gate:
+                        # Validation ran (scores recorded above) but the gate is
+                        # disabled: force-accept the candidate as the new current
+                        # skill. Best-so-far is still tracked for convenience; the
+                        # final skill is selected manually from the trajectory.
+                        if cand_gate_score > best_score:
+                            fa_best_skill = candidate_skill
+                            fa_best_score = cand_gate_score
+                            fa_best_step = global_step
+                        else:
+                            fa_best_skill = best_skill
+                            fa_best_score = best_score
+                            fa_best_step = best_step
+                        gate = GateResult(
+                            action="force_accept",
+                            current_skill=candidate_skill,
+                            current_score=cand_gate_score,
+                            best_skill=fa_best_skill,
+                            best_score=fa_best_score,
+                            best_step=fa_best_step,
+                        )
+                    step_rec["gate_metric"] = gate_metric
+                    step_rec["candidate_gate_score"] = cand_gate_score
+                    step_rec["action"] = gate.action
+                    prev_current = current_score
+                    prev_best = best_score
+                    current_skill = gate.current_skill
+                    current_score = gate.current_score
+                    best_skill = gate.best_skill
+                    best_score = gate.best_score
+                    best_step = gate.best_step
+                    if gate.action in {"accept", "accept_new_best", "force_accept"}:
+                        current_origin = f"step_{global_step:04d}"
+                    if gate.action == "accept_new_best" or (
+                        gate.action == "force_accept" and best_step == global_step
+                    ):
+                        best_origin = current_origin
+
+                    if use_skill_aware:
+                        current_skill = _flush_skill_aware_appendix(
+                            current_skill, all_raw_patches, step_rec, step_dir, cfg,
+                        )
+
+                    if gate_metric == "hard":
+                        score_label = f"hard={cand_hard:.4f}"
+                    elif gate_metric == "soft":
+                        score_label = f"soft={cand_soft:.4f}"
+                    else:
+                        score_label = (
+                            f"mixed[w={gate_mixed_weight}]={cand_gate_score:.4f} "
+                            f"(hard={cand_hard:.4f} soft={cand_soft:.4f})"
+                        )
+                    if gate.action == "accept_new_best":
+                        print(
+                            f"    [6/6 EVALUATE] ACCEPT (new best) "
+                            f"{score_label} > prev best {prev_best:.4f}"
+                        )
+                    elif gate.action == "accept":
+                        print(
+                            f"    [6/6 EVALUATE] ACCEPT "
+                            f"{score_label} > current={prev_current:.4f}"
+                        )
+                    elif gate.action == "force_accept":
+                        print(
+                            f"    [6/6 EVALUATE] FORCE-ACCEPT (gate disabled) "
+                            f"{score_label}"
+                        )
+                    else:
+                        print(
+                            f"    [6/6 EVALUATE] REJECT "
+                            f"{score_label} <= current={current_score:.4f}"
+                        )
 
                 step_rec["timing"]["evaluate_s"] = round(time.time() - t_phase, 1)
 
@@ -1732,7 +1851,10 @@ class ReflACTTrainer:
                         for item in ranked_items
                         if isinstance(item, dict)
                     ]
-                    buf_entry["score_before"] = current_score
+                    buf_entry["score_before"] = (
+                        step_rec["smoke_ref_before"] if action == "smoke_reject"
+                        else current_score
+                    )
                     buf_entry["score_after"] = cand_gate_score
                     buf_entry["rejected_edits"] = rejected_edits
 
@@ -2533,7 +2655,7 @@ class ReflACTTrainer:
         # ── Global summary ───────────────────────────────────────────────
         total_wall = time.time() - t_loop_start
         n_accept = sum(1 for h in history if "accept" in h.get("action", ""))
-        n_reject = sum(1 for h in history if h.get("action") == "reject")
+        n_reject = sum(1 for h in history if h.get("action") in {"reject", "smoke_reject"})
         n_skip = sum(1 for h in history if h.get("action") == "skip_no_patches")
 
         token_summary = get_token_summary()
@@ -2547,7 +2669,7 @@ class ReflACTTrainer:
                     "epoch": e,
                     "steps": [h["step"] for h in epoch_records],
                     "accepts": sum(1 for h in epoch_records if "accept" in h.get("action", "")),
-                    "rejects": sum(1 for h in epoch_records if h.get("action") == "reject"),
+                    "rejects": sum(1 for h in epoch_records if h.get("action") in {"reject", "smoke_reject"}),
                     "skips": sum(1 for h in epoch_records if h.get("action") == "skip_no_patches"),
                     "best_score_at_epoch_end": epoch_records[-1].get("best_score", 0.0),
                     "current_score_at_epoch_end": epoch_records[-1].get("current_score", 0.0),

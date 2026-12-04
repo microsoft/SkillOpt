@@ -1,0 +1,12 @@
+_base_: ./qwen38_nothink_simplify.yaml
+
+# Simplified Accept Every Edit with a Qwen3.5-4B executor (thinking on) and a Qwen3.8-27B optimizer (thinking off).
+# The two models are usually served separately: set `model.target_qwen_chat_base_url` and
+# `model.optimizer_qwen_chat_base_url` with --cfg-options (QWEN_CHAT_BASE_URL is the fallback for both).
+model:
+  target: Qwen/Qwen3.5-4B
+  target_qwen_chat_thinking_mode: enabled
+  target_qwen_chat_max_tokens: 16384
+  optimizer: Qwen/Qwen3.8-27B-FP8
+  optimizer_qwen_chat_thinking_mode: disabled
+  optimizer_qwen_chat_max_tokens: 32768

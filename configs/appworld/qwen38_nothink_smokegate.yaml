@@ -1,0 +1,7 @@
+_base_: ./qwen38_nothink_simplify.yaml
+
+# Simplified Accept Every Edit plus a per-step smoke gate: each candidate first runs on 10 fixed val tasks
+# and is rejected if they lose 2 or more task completions against the current skill.
+evaluation:
+  smoke_gate_size: 10
+  smoke_gate_max_drop: 0.1

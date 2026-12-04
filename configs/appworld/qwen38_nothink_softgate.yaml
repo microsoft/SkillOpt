@@ -1,0 +1,10 @@
+_base_: ./qwen38_nothink.yaml
+
+# Slow update and meta skill off, every step gated on the selection set with the soft metric
+# (fraction of AppWorld checks passed) instead of task completion.
+optimizer:
+  use_slow_update: false
+  use_meta_skill: false
+evaluation:
+  use_gate: true
+  gate_metric: soft

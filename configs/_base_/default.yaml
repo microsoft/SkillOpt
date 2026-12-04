@@ -109,6 +109,9 @@ optimizer:
 
 evaluation:
   use_gate: true
+  selection_epoch_end_only: false  # with use_gate=false: run per-step selection (val) only on the last step of each epoch
+  smoke_gate_size: 0               # >0 (with use_gate=false): every step first runs the candidate on this many val tasks (fixed, seeded) and rejects it if their hard score drops by more than smoke_gate_max_drop
+  smoke_gate_max_drop: 0.1
   sel_env_num: 0
   test_env_num: 0
   eval_test: true

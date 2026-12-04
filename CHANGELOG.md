@@ -7,6 +7,15 @@ All notable changes to SkillOpt are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
+- **Cheaper validation without a gate** (both off by default, both require
+  `evaluation.use_gate: false`). `evaluation.selection_epoch_end_only` runs the
+  selection set only on the last step of each epoch and accepts the other
+  candidates unscored. `evaluation.smoke_gate_size` / `smoke_gate_max_drop`
+  pre-check each candidate on a fixed, seeded subset of the selection set and
+  reject it (`smoke_reject`) on a drop larger than the allowed amount. The AppWorld
+  "Simplified" configs (`configs/appworld/*_simplify.yaml`) use the first with no
+  slow update or meta skill and 2 epochs; results are in
+  `docs/guide/appworld-results.md`.
 - **Slow-update / meta-skill input budget and parse retries** (both off by
   default). `optimizer.longitudinal_traj_char_budget` caps the total characters of
   the trajectories in the longitudinal comparison: short trajectories stay whole and

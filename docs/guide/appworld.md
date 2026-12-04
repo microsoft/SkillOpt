@@ -70,6 +70,9 @@ python scripts/eval_only.py --config configs/appworld/qwen38_nothink_gated.yaml 
 | `qwen38_nothink_force.yaml` | written unconditionally | on |
 | `qwen38_nothink_noslow.yaml` | off (meta skill stays on) | on |
 | `qwen38_nothink_accept_all.yaml` | written unconditionally | off (every candidate accepted; Best still tracked) |
+| `qwen38_nothink_simplify.yaml` | off (meta skill off too) | off; val only on each epoch's last step, ship Last ("Simplified", run with `train.num_epochs=2`) |
+
+Variants of the Simplified config: `qwen38_exec_nothink_opt_think_simplify.yaml` and `qwen38_think_simplify.yaml` (thinking on for the optimizer, or for both roles), `qwen35_4b_exec_qwen38_opt_simplify.yaml` (Qwen3.5-4B executor; set `model.target_qwen_chat_base_url` and `model.optimizer_qwen_chat_base_url` when the two models are served separately) and `qwen35_4b_simplify.yaml` (Qwen3.5-4B for both roles; not recommended, see the results page).
 
 Each episode needs one AppWorld server, and `env.workers` sets how many run at once. Servers bind free ports in `[env.port_base, env.port_base + env.port_span)`.
 
@@ -94,4 +97,4 @@ Each episode needs one AppWorld server, and `env.workers` sets how many run at o
 
 ## Results
 
-Results for three executor / optimizer pairs (Qwen3.8-27B / Qwen3.8-27B, Qwen3.5-4B / Qwen3.5-4B and Qwen3.5-4B / Qwen3.8-27B) under the four slow-update settings are on [AppWorld Results](appworld-results.md).
+Results for three executor / optimizer pairs (Qwen3.8-27B / Qwen3.8-27B, Qwen3.5-4B / Qwen3.5-4B and Qwen3.5-4B / Qwen3.8-27B) under the four slow-update settings, and for the cheaper Simplified recipe (including thinking-on runs), are on [AppWorld Results](appworld-results.md).

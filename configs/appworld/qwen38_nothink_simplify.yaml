@@ -1,0 +1,10 @@
+_base_: ./qwen38_nothink_accept_all.yaml
+
+# Simplified Accept Every Edit: no epoch-end slow update and no meta skill, and the selection set (val) runs
+# only on the last step of each epoch; every candidate is accepted and the run ships the Last skill.
+# The reported runs trained for 2 epochs (6 steps): pass `train.num_epochs=2` with --cfg-options.
+optimizer:
+  use_slow_update: false
+  use_meta_skill: false
+evaluation:
+  selection_epoch_end_only: true

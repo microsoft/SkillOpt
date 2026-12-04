@@ -155,12 +155,20 @@ evaluation:
   gate_metric: hard              # hard | soft | mixed
   gate_mixed_weight: 0.5         # Soft-score weight when metric=mixed
   use_semantic_density: false    # Optional instruction-density bonus
+  selection_epoch_end_only: false # With use_gate=false: run selection only on each epoch's last step
+  smoke_gate_size: 0             # With use_gate=false: >0 pre-checks each candidate on this many val tasks
+  smoke_gate_max_drop: 0.1       # Smoke gate: reject if the subset score drops by more than this
   eval_test: true                # Run test evaluation after training
 ```
 
 The default and paper-style setting is `use_gate: true`. Setting it to `false`
 still records selection scores but force-accepts every candidate, so it changes
 the optimization semantics and should be reported explicitly.
+
+Two options reduce validation cost when `use_gate: false`; both are off by default and raise an error with `use_gate: true`:
+
+- `selection_epoch_end_only: true` skips the selection rollout on every step except the last step of each epoch. Skipped candidates are accepted without a score and Best is not updated on those steps, so such a run should ship the Last skill. If an epoch's last step produces no edits, that epoch's selection does not run.
+- `smoke_gate_size: N` first runs each candidate on a fixed, seeded subset of N selection tasks and rejects it (`smoke_reject`) if the subset's hard score falls more than `smoke_gate_max_drop` below the current skill's. Needs a list-based eval env.
 
 ### Environment (Data)
 

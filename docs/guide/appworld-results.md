@@ -1,6 +1,6 @@
 # AppWorld Results
 
-**The three tables on this page were produced with an earlier revision of the AppWorld environment. No training run has been made with the current code yet.** The current code has only re-tested some of the existing skills; see [Re-test with the current code](#re-test-with-the-current-code). The earlier revision differed in four ways:
+**The first three tables on this page were produced with an earlier revision of the AppWorld environment.** The current code re-tested some of those skills (see [Re-test with the current code](#re-test-with-the-current-code)), and the [Simplified recipe](#simplified-recipe) runs were trained and tested with the current code. The earlier revision differed in four ways:
 
 - `{{ app_descriptions }}` was left unfilled, so the few-shot example showed that literal text where the app list should be;
 - failure text was `fail_reason_style: legacy`;
@@ -86,6 +86,58 @@ Columns:
   - Differences of a few points between cells, especially in the 4B tables, are within this range.
 - **Val saturates with the Qwen3.8 executor.** Most candidates score 89–98% on the 57 val tasks, so the gate and the Best choice hinge on one or two tasks.
 
+## Simplified recipe
+
+A cheaper variant of Accept Every Edit, trained and tested with the current code. It makes three changes:
+
+- **Fewer steps:** 2 epochs (6 steps) instead of 4 (12).
+- **No slow update and no meta skill** (`optimizer.use_slow_update: false`, `optimizer.use_meta_skill: false`).
+- **Val only at the end of each epoch** (`evaluation.selection_epoch_end_only: true`, which requires `use_gate: false`): the selection set runs on steps 3 and 6 only. Every candidate is accepted and the run ships the Last skill.
+
+Configs: `configs/appworld/*_simplify.yaml`, trained with `--cfg-options train.num_epochs=2`.
+
+Cost for Qwen3.8-27B / Qwen3.8-27B, thinking off:
+
+| | Accept Every Edit (12 steps) | Simplified (6 steps) |
+|---|---|---|
+| Episodes during training (train rollouts + val) | 1,449 | 351 (−76%) |
+| Executor prompt tokens during training | 197M | 40M (−79%) |
+
+Test success on all 585 test tasks:
+
+| Executor / optimizer (thinking) | No skill | Simplified, Last skill | Accept Every Edit, Last skill (12 steps) |
+|---|---|---|---|
+| Qwen3.8-27B off / Qwen3.8-27B off | 68.0% (398/585) ¹ | 85.5% (500/585) | 87.5% (512/585) ¹ |
+| Qwen3.8-27B off / Qwen3.8-27B on | 68.0% (398/585) ¹ | 86.5% (506/585) | – |
+| Qwen3.8-27B on / Qwen3.8-27B on | 77.4% (453/585) | 92.3% (540/585) | – |
+| Qwen3.5-4B on / Qwen3.8-27B off | 25.0% (146/585) | 34.5% (202/585) | 36.1% (211/585) ¹ |
+| Qwen3.5-4B on / Qwen3.5-4B on | 25.0% (146/585) | 9.2% (54/585) | 35.2% (206/585) |
+
+¹ Earlier revision (tables above). The other cells use the current code. Sampling and token limits match the tables above (temperature 0.7, 16,384 tokens per executor call, 32,768 per optimizer call).
+
+### Findings
+
+- **With a strong optimizer, Simplified keeps the gain at about a quarter of the training cost.** The differences to the 12-step Accept Every Edit run are within noise:
+  - Qwen3.8 / Qwen3.8: −2.0 points (tasks won / lost 27 / 39, two-sided sign test p = 0.18).
+  - 4B / Qwen3.8: −1.5 points (p = 0.53).
+
+  Both remain far above No skill (tasks won / lost against No skill: Qwen3.8 129 / 27, 4B / Qwen3.8 111 / 55).
+- **Six steps are enough for Accept Every Edit.** Re-testing the step-6 skill of the 4B / Qwen3.8 Accept Every Edit run gave 38.3% (224/585), against 36.1% (211/585) for its step-12 Last skill (p = 0.35).
+- **Executor thinking helps; optimizer thinking does not.**
+  - Turning on only the optimizer's thinking changed the score by +1.0 point (p = 0.57).
+  - With thinking on for both roles, the skill reaches 92.3%: +14.9 points over No skill with the same executor (105 won / 18 lost, p < 1e-15) and +4.8 over the 12-step Accept Every Edit with thinking off (42 / 14, p = 2e-4).
+- **Simplified needs a capable optimizer.** With the 4B optimizer the run ended at 9.2%, far below No skill.
+  - The optimizer added a rule to answer action tasks with a confirmation text (for example "Successfully deleted X item(s)"), while AppWorld expects no answer for them, and never removed it.
+  - Without a gate nothing stopped it: val at step 3 was already below the initial skill (12/57 vs 14/57).
+  - The Qwen3.8 optimizer wrote a similar rule in steps 1 to 3 of its run (val 0.44 at step 3) but removed it at step 4.
+  - With a small optimizer, keep a gate.
+- **Per-step gating with the soft metric does not help on the saturated Qwen3.8 val set.** `qwen38_nothink_softgate.yaml` (no slow update or meta skill, every step gated on the soft score) accepted only the step-3 candidate. On the first 285 test tasks it scored 74.0% (211/285), against 89.1% (254/285) for Simplified on the same tasks; the run was stopped there. It froze early, like the slow-update-turned-off column of the first table.
+- **Evaluate small differences on the full test set.** On the 195-task one-per-scenario subset, Simplified (Qwen3.8 / Qwen3.8) looked better than Accept Every Edit: 88.2% (172/195) vs 85.6% (167/195). On the other 390 tasks Accept Every Edit won 345 vs 328 (p = 0.016), and the full 585 shows −2.0.
+
+`qwen38_nothink_smokegate.yaml` adds a per-step smoke gate (`evaluation.smoke_gate_size`, `evaluation.smoke_gate_max_drop`): each candidate first runs on a fixed, seeded subset of the val set and is rejected if that subset's score drops by more than the allowed amount. Its run was stopped after two steps, so there is no result for it.
+
+**Known limitation.** With `selection_epoch_end_only`, if the last step of an epoch produces no edits (`skip_no_patches`), that epoch's val does not run. This happened at step 6 of the 4B / 4B run.
+
 ## Re-test with the current code
 
 The No-skill baseline and the best skill of each 4B table were tested again with the current code on all 585 test tasks. The question was whether the four changes listed at the top move the scores. These are the skills trained with the earlier revision; nothing was retrained. Executor settings match the original tests: Qwen3.5-4B, thinking on, temperature 0.7, 16,384 tokens per model call.
@@ -112,3 +164,5 @@ The No-skill baseline and the best skill of each 4B table were tested again with
   - After both: the Force-accept and Accept Every Edit runs of the 4B tables and the Qwen3.8 Force-accept run.
 - **Shared "No skill" row.** Each table's No-skill score is one test run with an empty skill. It involves no optimizer code, so the same run serves as the baseline for all four columns. The two 4B tables share their executor and therefore their No-skill run.
 - **4B Gated test.** The two 4B Gated runs were tested on a 195-task subset (one task per scenario) during training, and on the remaining 390 tasks afterwards. Their 585-task scores combine the two, with the same skill.
+- **Split test runs.** Some 585-task scores combine two test runs of the same skill (the remaining tasks were moved to a second server): Simplified Qwen3.8 off / off (195 + 390), Simplified Qwen3.8 off / on (163 + 422) and No skill with Qwen3.8 thinking on (195 + 390).
+- **Qwen3.8 No skill, thinking off.** The Simplified table reuses the earlier-revision No-skill run (68.0%). An unfinished current-code re-test matched it on the 426 tasks it covered (65.7% vs 64.6%).

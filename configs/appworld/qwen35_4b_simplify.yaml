@@ -1,0 +1,11 @@
+_base_: ./qwen38_nothink_simplify.yaml
+
+# Simplified Accept Every Edit with Qwen3.5-4B as executor AND optimizer, thinking on for both.
+# Not recommended: without a gate, a weak optimizer's harmful edit ships (see the AppWorld results page).
+model:
+  target: Qwen/Qwen3.5-4B
+  target_qwen_chat_thinking_mode: enabled
+  target_qwen_chat_max_tokens: 16384
+  optimizer: Qwen/Qwen3.5-4B
+  optimizer_qwen_chat_thinking_mode: enabled
+  optimizer_qwen_chat_max_tokens: 32768

@@ -1,0 +1,7 @@
+_base_: ./qwen38_nothink_simplify.yaml
+
+# Simplified Accept Every Edit with the Qwen3.8-27B executor thinking OFF and the Qwen3.8-27B optimizer
+# thinking ON. One server can serve both roles (QWEN_CHAT_BASE_URL).
+model:
+  target_qwen_chat_thinking_mode: disabled
+  optimizer_qwen_chat_thinking_mode: enabled
