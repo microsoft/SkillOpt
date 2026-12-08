@@ -20,7 +20,12 @@ class TestSkillEditRobustness:
 
     def test_edit_fields_none_handling(self) -> None:
         assert _edit_fields(None) == ("", "", "")
-        assert _edit_fields({"op": None, "content": None, "target": None}) == ("", "", "")
+        assert _edit_fields({"op": None, "content": None, "target": None}) == ("", None, "")
+        assert _edit_fields({"op": "replace", "target": "section", "content": None}) == (
+            "replace",
+            None,
+            "section",
+        )
         assert _edit_fields({"op": "delete", "target": "section", "content": None}) == (
             "delete",
             "",
@@ -32,6 +37,26 @@ class TestSkillEditRobustness:
         new_skill, report = _apply_edit_with_report(skill, None)
         assert new_skill == skill
         assert report["status"] == "skipped_null_edit"
+
+    def test_apply_edit_skips_missing_content_for_non_delete_ops(self) -> None:
+        skill = "## Rules\nKeep target intact."
+        for edit in (
+            {"op": "append", "content": None},
+            {"op": "append"},
+            {"op": "insert_after", "target": "## Rules", "content": None},
+            {"op": "insert_after", "target": "## Rules"},
+            {"op": "replace", "target": "Keep target intact.", "content": None},
+            {"op": "replace", "target": "Keep target intact."},
+            Edit(op="replace", target="Keep target intact.", content=None),  # type: ignore[arg-type]
+        ):
+            new_skill, report = _apply_edit_with_report(skill, edit)
+            assert new_skill == skill
+            assert report["status"] == "skipped_missing_content"
+            assert report["content_preview"] == ""
+
+        new_skill, report = _apply_edit_with_report(skill, {"op": "unknown", "content": None})
+        assert new_skill == skill
+        assert report["status"] == "skipped_unknown_op"
 
     def test_apply_edit_with_none_content_delete(self) -> None:
         skill = "Line 1\nLine 2 to remove\nLine 3"

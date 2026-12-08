@@ -74,7 +74,7 @@ def _strip_slow_update_markers(text: str) -> str:
     )
 
 
-def _edit_fields(edit: EditType | dict | None) -> tuple[str, str, str]:
+def _edit_fields(edit: EditType | dict | None) -> tuple[str, str | None, str]:
     if edit is None:
         return "", "", ""
     op = edit.op if hasattr(edit, "op") else (edit.get("op", "") if isinstance(edit, dict) else "")
@@ -82,9 +82,12 @@ def _edit_fields(edit: EditType | dict | None) -> tuple[str, str, str]:
     raw_content = (
         edit.content
         if hasattr(edit, "content")
-        else (edit.get("content", "") if isinstance(edit, dict) else "")
+        else (edit.get("content") if isinstance(edit, dict) else "")
     )
-    content = _strip_slow_update_markers((raw_content if raw_content is not None else "").strip())
+    if raw_content is None:
+        content: str | None = "" if op == "delete" else None
+    else:
+        content = _strip_slow_update_markers(raw_content.strip())
     raw_target = (
         edit.target
         if hasattr(edit, "target")
@@ -113,12 +116,30 @@ def _apply_edit_with_report(skill: str, edit: EditType | dict | None) -> tuple[s
     report = {
         "op": op,
         "target": target[:200],
-        "content_preview": content[:200],
+        "content_preview": (content or "")[:200],
         "status": "unknown",
     }
 
     if target and _is_in_protected_region(skill, target):
         report["status"] = "skipped_protected_region"
+        return skill, report
+
+    if op == "delete":
+        if not target:
+            report["status"] = "skipped_delete_missing_target"
+            return skill, report
+        if target not in skill:
+            report["status"] = "skipped_delete_target_not_found"
+            return skill, report
+        report["status"] = "applied_delete"
+        return skill.replace(target, "", 1), report
+
+    if op not in ("append", "insert_after", "replace"):
+        report["status"] = "skipped_unknown_op"
+        return skill, report
+
+    if content is None:
+        report["status"] = "skipped_missing_content"
         return skill, report
 
     if op == "append":
@@ -147,28 +168,14 @@ def _apply_edit_with_report(skill: str, edit: EditType | dict | None) -> tuple[s
         report["status"] = "applied_insert_after"
         return skill[:insert_at] + "\n" + content + "\n" + skill[insert_at:], report
 
-    if op == "replace":
-        if not target:
-            report["status"] = "skipped_replace_missing_target"
-            return skill, report
-        if target not in skill:
-            report["status"] = "skipped_replace_target_not_found"
-            return skill, report
-        report["status"] = "applied_replace"
-        return skill.replace(target, content, 1), report
-
-    if op == "delete":
-        if not target:
-            report["status"] = "skipped_delete_missing_target"
-            return skill, report
-        if target not in skill:
-            report["status"] = "skipped_delete_target_not_found"
-            return skill, report
-        report["status"] = "applied_delete"
-        return skill.replace(target, "", 1), report
-
-    report["status"] = "skipped_unknown_op"
-    return skill, report
+    if not target:
+        report["status"] = "skipped_replace_missing_target"
+        return skill, report
+    if target not in skill:
+        report["status"] = "skipped_replace_target_not_found"
+        return skill, report
+    report["status"] = "applied_replace"
+    return skill.replace(target, content, 1), report
 
 
 def apply_edit(skill: str, edit: EditType | dict) -> str:
