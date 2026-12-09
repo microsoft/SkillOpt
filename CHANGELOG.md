@@ -154,6 +154,53 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- OfficeQA matches a negative number written with a Unicode minus sign
+  (U+2212) against its hyphen-minus form. PDF-extracted tables often write
+  `−5.2` with U+2212, which normalized differently from the gold `-5.2`, so a
+  correct answer scored 0 on EM and F1. U+2212 is now normalized to `-` before
+  the comparison, and different signs still do not match (thanks @Shizoqua).
+- SpreadsheetBench code extraction handles a reply whose code fence is never
+  closed. A reply cut off at the token limit after a ```python line made
+  `extract_code` return the whole reply, so the fence line and any prose before
+  it were run as Python and the attempt failed with a SyntaxError. The code
+  after the opening fence is now returned (thanks @Shizoqua).
+- The SpreadsheetBench ReAct auto-verify finds the output workbook named by
+  `solution.py`. A relative `OUTPUT_PATH` was checked against the process
+  working directory instead of the work directory where the script runs, and
+  a trailing comment on the line (`OUTPUT_PATH = "out.xlsx"  # ...`) became part
+  of the path. Either case reported "Output file not found" for a correct
+  solution, which could make the model rewrite a working script. Both are now
+  handled (thanks @Shizoqua).
+- The SpreadsheetBench ReAct agent keeps going when a tool call's arguments are
+  valid JSON that is not an object, such as `["echo hello"]`, `"echo hello"` or
+  `null`. Such arguments raised an AttributeError in the tool loop, which ended
+  the attempt and reported `agent-error` as the failure reason. They are now
+  treated like unparsable arguments (thanks @Shizoqua).
+- SpreadsheetBench code extraction picks the Python block when a shell block
+  comes first. `extract_code` returned the first fenced block in the reply, so a
+  shell example such as `pip install openpyxl` shown before the script was run as
+  Python and failed with a SyntaxError. A block labelled `python`, `py` or with no
+  label is now preferred, and the old behaviour is kept when there is none (thanks @Shizoqua).
+- The OfficeQA tool loop keeps going when a tool call's arguments are malformed
+  JSON or valid JSON that is not an object. Such arguments ended the attempt with
+  a JSON or AttributeError, so the model's next reply, which could hold the right
+  answer, was never read. They now become an empty dict, as in the ReAct
+  SpreadsheetBench loop (thanks @Shizoqua).
+- `extract_json` returns a JSON object or `None`, as its signature says. A
+  ```` ```json ```` fence holding a valid array or string was returned as is,
+  and the optimizer's reflection then read it as an object. A string that
+  contained `patch` raised a TypeError during the patch lookup, which dropped
+  that minibatch's patch. Such a reply now returns `None` (thanks @Shizoqua).
+- The success analyst sees the trajectory memory when a step buffer is present.
+  `run_success_analyst_minibatch` built its previous-steps context as the step
+  buffer or the trajectory memory, so the memory was dropped whenever a step
+  buffer was set. The failure analyst always keeps both. Both analysts now build
+  the same context, the step buffer first (thanks @Shizoqua).
+- SkillOpt-Sleep's rubric judge treats a reply with no `score` as unparsable.
+  A JSON reply that had a reason but no score defaulted the score to 0.0 and
+  returned the judge's reason as the rationale, so a failure could be reported
+  with the judge's own words as its cause. Such a reply now returns
+  `judge-parse-failed`, as a `"score": null` reply already does (thanks @Shizoqua).
 - **SkillOpt-Sleep keeps learned rules after a stray end marker.**
   `extract_learned` read up to the first `LEARNED END` marker anywhere in the
   document, so an END marker before the learned block made the block read as

@@ -588,7 +588,9 @@ class CliBackend(Backend):
         raw = self._cached_call(key, prompt, max_tokens=200)
         obj = _extract_json(raw, "object")
         if isinstance(obj, dict):
-            raw_score = obj.get("score", 0.0)
+            # A missing score is unparsable, not a zero: default to None so the
+            # reply is reported as judge-parse-failed rather than as a judged 0.
+            raw_score = obj.get("score")
             try:
                 soft = float(raw_score)
             except (ValueError, TypeError):
