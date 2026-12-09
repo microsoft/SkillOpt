@@ -154,6 +154,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- OfficeQA matches a negative number written with a Unicode minus sign
+  (U+2212) against its hyphen-minus form. PDF-extracted tables often write
+  `−5.2` with U+2212, which normalized differently from the gold `-5.2`, so a
+  correct answer scored 0 on EM and F1. U+2212 is now normalized to `-` before
+  the comparison, and different signs still do not match (thanks @Shizoqua).
 - SpreadsheetBench code extraction handles a reply whose code fence is never
   closed. A reply cut off at the token limit after a ```python line made
   `extract_code` return the whole reply, so the fence line and any prose before
