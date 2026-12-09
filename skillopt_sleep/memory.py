@@ -23,7 +23,7 @@ _BANNER = (
 
 def extract_learned(doc: str) -> str:
     s = doc.find(LEARNED_START)
-    e = doc.find(LEARNED_END)
+    e = doc.find(LEARNED_END, s + len(LEARNED_START))
     if s == -1 or e == -1:
         return ""
     return doc[s + len(LEARNED_START):e].strip()
@@ -36,7 +36,11 @@ def _strip_learned(doc: str) -> str:
             break
         e = doc.find(LEARNED_END, s)
         if e == -1:
-            doc = doc[:s]
+            # Orphan start marker: drop the marker only. Everything after it is
+            # the user's document (they may have lost the END marker in a merge
+            # conflict); truncating here would delete it (see #412). This mirrors
+            # _strip_all_slow_update_fields in skillopt/optimizer/slow_update.py.
+            doc = doc[:s] + doc[s + len(LEARNED_START):]
             break
         doc = doc[:s] + doc[e + len(LEARNED_END):]
     while "\n\n\n" in doc:
@@ -44,10 +48,25 @@ def _strip_learned(doc: str) -> str:
     return doc.rstrip()
 
 
+def _learned_item(text: str) -> str:
+    """Normalize one learned item to the single bullet line it is stored as.
+
+    The block is read back one ``- `` line per item, so an item must not span
+    lines: internal whitespace (including newlines) collapses to single
+    spaces. Exactly one leading bullet marker is dropped, so ``- X`` and ``X``
+    are the same item while text such as ``--force`` keeps its dashes.
+    """
+    item = " ".join(str(text or "").split())
+    if item.startswith("- "):
+        item = item[2:].lstrip()
+    return item
+
+
 def set_learned(doc: str, learned_lines: List[str]) -> str:
     """Replace the protected learned region with the given bullet lines."""
     base = _strip_learned(doc)
-    body = "\n".join(f"- {ln.strip().lstrip('- ').strip()}" for ln in learned_lines if ln.strip())
+    items = (_learned_item(ln) for ln in learned_lines)
+    body = "\n".join(f"- {item}" for item in items if item)
     block = (
         f"\n\n{LEARNED_START}\n"
         f"## Learned preferences & procedures\n\n{_BANNER}\n\n{body}\n"
@@ -57,12 +76,21 @@ def set_learned(doc: str, learned_lines: List[str]) -> str:
 
 
 def current_learned_lines(doc: str) -> List[str]:
+    """Return the learned items, one per ``- `` bullet.
+
+    Blocks written before items were normalized to one line can contain an
+    item whose continuation lines do not start with ``- ``. Those lines are
+    joined onto the preceding item instead of being dropped, so adopted text
+    survives the next edit.
+    """
     inner = extract_learned(doc)
     lines: List[str] = []
     for ln in inner.splitlines():
         ln = ln.strip()
         if ln.startswith("- "):
-            lines.append(ln[2:].strip())
+            lines.append(_learned_item(ln))
+        elif ln and lines:
+            lines[-1] = _learned_item(f"{lines[-1]} {ln}")
     return lines
 
 
@@ -110,11 +138,12 @@ def apply_edits_detailed(
     for e in edits:
         op = (e.op or "add").lower()
         if op == "add":
-            if _norm(e.content) in norm_set or not e.content.strip():
+            item = _learned_item(e.content)
+            if not item or _norm(item) in norm_set:
                 unmatched.append(e)
                 continue
-            lines.append(e.content.strip())
-            norm_set.add(_norm(e.content))
+            lines.append(item)
+            norm_set.add(_norm(item))
             applied.append(e)
         elif op == "delete":
             anchor = _norm(e.anchor or e.content)
@@ -130,12 +159,21 @@ def apply_edits_detailed(
                 unmatched.append(e)
         elif op == "replace":
             anchor = _norm(e.anchor)
-            replacement = e.content.strip()
+            replacement = _learned_item(e.content)
+            # Like ``add``, never write an item that is already in the block:
+            # the replacement goes in once, at the first matching line, and is
+            # dropped when an unmatched line already holds it.
+            kept = {_norm(line) for line in lines if not (anchor and anchor in _norm(line))}
+            placed = _norm(replacement) in kept
             new_lines = []
             changed = False
             for line in lines:
                 if anchor and anchor in _norm(line):
+                    if placed:
+                        changed = True
+                        continue
                     new_lines.append(replacement)
+                    placed = True
                     changed = changed or replacement != line
                 else:
                     new_lines.append(line)

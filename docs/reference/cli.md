@@ -57,7 +57,7 @@ skillopt-eval --config <config.yaml> --skill <skill.md>
 |---|---|
 | `--config` | Path to YAML config file (required) |
 | `--skill` | Path to skill document to evaluate (required) |
-| `--split` | `train`, `valid_seen`, `valid_unseen`, or `all` (default) |
+| `--split` | `train`, `valid_seen`, `valid_unseen`, or `all` (default). With `all`, ALFWorld writes each split's `results.jsonl` to its own `train/`, `valid_seen/` and `valid_unseen/` folder under the output root; `eval_summary.json` covers all three |
 | `--cfg-options` | One or more `section.key=value` overrides |
 
 ### Examples
@@ -418,8 +418,15 @@ a new harvest checkpoint; subsequent runs use that checkpoint rather than the
 initial lookback. Use `harvest` or `dry-run` to verify counts before the first
 stateful run.
 
+There is one checkpoint per project **and transcript source**, because each
+source reads a different store with its own timestamps. Feeding one project from
+several sources therefore keeps a separate window per source, and a run of one
+source does not advance another source's window.
+
 The managed `schedule` command persists the project, backend, time, and optional
-auto-adopt setting only. It does not copy source, Cursor paths, model, or target
+auto-adopt setting and, on Linux and macOS, the `PATH` it was run with (run
+`schedule` again after moving `claude`, `codex` or `node`; a `PATH` too long for
+the cron entry is left out). It does not copy source, Cursor paths, model, or target
 skill flags into the scheduled command. Put `transcript_source`, `cursor_home`,
 `cursor_path`, `model`, and `target_skill_path` in the user config before
 scheduling Cursor. Keep `target_skill_path` project-relative as
@@ -442,4 +449,5 @@ python -m skillopt_webui.app [--port PORT] [--share]
 | `--host` | `127.0.0.1` | Server bind address |
 | `--share` | false | Create public Gradio link |
 
-The default host binds loopback only; pass `--host 0.0.0.0` to expose the dashboard.
+The default host binds loopback only. Exposing the dashboard (`--host 0.0.0.0` or `--share`) requires
+`--auth-user`/`--auth-pass` (or `SKILLOPT_WEBUI_USER`/`SKILLOPT_WEBUI_PASS`).

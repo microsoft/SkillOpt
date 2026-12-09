@@ -16,7 +16,7 @@ import time
 from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
-from skillopt.envs.searchqa.evaluator import evaluate
+from skillopt.envs.searchqa.evaluator import evaluate, gold_answer_list
 from skillopt.envs.task_output import confined_task_output_dir
 from skillopt.model import chat_target, is_target_exec_backend
 from skillopt.model.codex_harness import prepare_workspace, render_skill_md, run_target_exec
@@ -25,6 +25,11 @@ from skillopt.prompts import load_prompt
 # ── Prompt templates ─────────────────────────────────────────────────────────
 
 _MAX_CONTEXT_CHARS = 6000
+
+
+def _gold_answers(item: dict) -> list[str]:
+    """Return the item's gold answers as a list of strings; a single answer is one item."""
+    return gold_answer_list(item.get("answers", []))
 
 
 def _raise_on_systemic_failure(results: list[dict]) -> None:
@@ -184,7 +189,7 @@ def process_one(
     pred_dir = confined_task_output_dir(out_root, item_id)
     question = item["question"]
     context = item.get("context", "")
-    gold_answers = item.get("answers", [])
+    gold_answers = _gold_answers(item)
 
     result = {
         "id": item_id,
@@ -286,7 +291,11 @@ def process_one(
                     timeout=exec_timeout,
                 )
             else:
+                # chat_target keeps no history, so resend the context and
+                # question, as the Codex path does in later turns.
                 refinement = (
+                    f"{_build_user(question, context)}\n\n"
+                    f"## Previous Attempt\n"
                     f"Your previous answer was:\n{response}\n\n"
                     f"Review it against the context and question. "
                     f"If correct, repeat it. If wrong, provide a corrected answer.\n"
@@ -415,7 +424,7 @@ def run_batch(
             "fail_reason": f"task-timeout-{task_timeout}s",
             "agent_ok": False,
             "n_turns": 0,
-            "gold_answer": item.get("answers", []),
+            "gold_answer": _gold_answers(item),
             "phase": "timeout",
         }
 

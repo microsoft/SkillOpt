@@ -48,7 +48,7 @@ def test_main_warns_on_public_host(webui, monkeypatch, capsys):
     app_mock = mock.MagicMock()
     app_mock.launch = launcher
     monkeypatch.setattr(webui_mod, "build_ui", lambda: app_mock)
-    monkeypatch.setattr(sys, "argv", ["app.py", "--host", "0.0.0.0"])
+    monkeypatch.setattr(sys, "argv", ["app.py", "--host", "0.0.0.0", "--allow-unauthenticated"])
 
     webui_mod.main()
 
@@ -65,13 +65,47 @@ def test_main_warns_on_share(webui, monkeypatch, capsys):
     app_mock = mock.MagicMock()
     app_mock.launch = launcher
     monkeypatch.setattr(webui_mod, "build_ui", lambda: app_mock)
-    monkeypatch.setattr(sys, "argv", ["app.py", "--share"])
+    monkeypatch.setattr(sys, "argv", ["app.py", "--share", "--allow-unauthenticated"])
 
     webui_mod.main()
 
     captured = capsys.readouterr()
     assert "share" in captured.err.lower()
     assert "public" in captured.err.lower() or "tunnel" in captured.err.lower()
+
+
+@pytest.mark.parametrize("argv", [["--host", "0.0.0.0"], ["--share"]])
+def test_main_refuses_exposed_without_auth(webui, monkeypatch, argv):
+    """A public bind or share link without auth must fail closed (never launch)."""
+    webui_mod = webui
+    launcher = mock.MagicMock()
+    app_mock = mock.MagicMock()
+    app_mock.launch = launcher
+    monkeypatch.setattr(webui_mod, "build_ui", lambda: app_mock)
+    monkeypatch.setattr(sys, "argv", ["app.py", *argv])
+    monkeypatch.delenv("SKILLOPT_WEBUI_USER", raising=False)
+    monkeypatch.delenv("SKILLOPT_WEBUI_PASS", raising=False)
+    with pytest.raises(SystemExit):
+        webui_mod.main()
+    launcher.assert_not_called()
+
+
+def test_main_allows_exposed_with_auth(webui, monkeypatch):
+    """A public bind with auth configured must launch with that auth."""
+    webui_mod = webui
+    launcher = mock.MagicMock()
+    app_mock = mock.MagicMock()
+    app_mock.launch = launcher
+    monkeypatch.setattr(webui_mod, "build_ui", lambda: app_mock)
+    monkeypatch.setattr(
+        sys, "argv", ["app.py", "--host", "0.0.0.0", "--auth-user", "admin", "--auth-pass", "s3cret"]
+    )
+
+    webui_mod.main()
+
+    _args, kwargs = launcher.call_args
+    assert kwargs["server_name"] == "0.0.0.0"
+    assert kwargs.get("auth") == ("admin", "s3cret")
 
 
 def test_main_auth_via_cli_args(webui, monkeypatch):
@@ -136,7 +170,7 @@ def test_scan_outputs_allows_valid_subdir(webui, tmp_path, monkeypatch):
     """scan_outputs must accept directories within PROJECT_ROOT."""
     monkeypatch.setattr(webui, "PROJECT_ROOT", tmp_path)
     (tmp_path / "outputs" / "bench1" / "run1").mkdir(parents=True)
-    (tmp_path / "outputs" / "bench1" / "run1" / "config.yaml").write_text("a: 1\n", encoding="utf-8")
+    (tmp_path / "outputs" / "bench1" / "run1" / "config.json").write_text("{}\n", encoding="utf-8")
     rows = webui.scan_outputs("outputs")
     assert rows, "valid in-tree output area must be digested"
 
@@ -148,9 +182,9 @@ def test_scan_outputs_callback_consumes_within_project(webui, tmp_path, monkeypa
     # A traversal arg must be denied at consumption: no rows, no data read.
     assert webui.scan_outputs("/../../etc/passwd") == []
     assert webui.scan_outputs("../outside") == []
-    # A valid in-tree output area is digested (config.yaml read per run dir).
+    # A valid in-tree output area is digested (config.json read per run dir).
     (tmp_path / "outputs/bench1/run1").mkdir(parents=True)
-    (tmp_path / "outputs/bench1/run1/config.yaml").write_text("alpha: 1\n", encoding="utf-8")
+    (tmp_path / "outputs/bench1/run1/config.json").write_text("{}\n", encoding="utf-8")
     rows = webui.scan_outputs("outputs")
     assert rows, f"expected rows from a valid in-tree output area, got {rows!r}"
 

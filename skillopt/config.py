@@ -121,6 +121,7 @@ _FLATTEN_MAP: dict[str, str] = {
     "model.minimax_api_key": "minimax_api_key",
     "model.minimax_model": "minimax_model",
     "model.minimax_temperature": "minimax_temperature",
+    "model.minimax_timeout_seconds": "minimax_timeout_seconds",
     "model.minimax_max_tokens": "minimax_max_tokens",
     "model.minimax_enable_thinking": "minimax_enable_thinking",
     "model.openai_compatible_base_url": "openai_compatible_base_url",
@@ -160,6 +161,8 @@ _FLATTEN_MAP: dict[str, str] = {
     "optimizer.use_slow_update": "use_slow_update",
     "optimizer.slow_update_samples": "slow_update_samples",
     "optimizer.slow_update_gate_with_selection": "slow_update_gate_with_selection",
+    "optimizer.longitudinal_traj_char_budget": "longitudinal_traj_char_budget",
+    "optimizer.longitudinal_parse_retries": "longitudinal_parse_retries",
     "optimizer.longitudinal_pair_policy": "longitudinal_pair_policy",
     "optimizer.use_meta_skill": "use_meta_skill",
     "optimizer.use_skill_aware_reflection": "use_skill_aware_reflection",
@@ -397,6 +400,14 @@ def apply_overrides(cfg: dict, overrides: list[str]) -> None:
             if structured and dotted:
                 section, subkey = dotted.split(".", 1)
                 cfg.setdefault(section, {})[subkey] = val
+            elif (
+                structured
+                and isinstance(cfg.get("env"), dict)
+                and canonical in cfg["env"]
+            ):
+                # flatten_config copies env keys over top-level ones, so a
+                # top-level copy of an env setting would be ignored.
+                cfg["env"][canonical] = val
             else:
                 cfg[canonical] = val
 

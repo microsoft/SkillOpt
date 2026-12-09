@@ -18,20 +18,20 @@ import sys
 import time
 import unicodedata
 from dataclasses import dataclass
-from typing import List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence
 
 from skillopt_sleep import evidence
 from skillopt_sleep.backend import Backend, CursorBackendError, build_backend
 from skillopt_sleep.budget import Budget
 from skillopt_sleep.config import DEFAULTS, SleepConfig, load_config
-from skillopt_sleep.consolidate import BUDGET_EXHAUSTED
+from skillopt_sleep.consolidate import BUDGET_EXHAUSTED, run_edit_ablations
 from skillopt_sleep.dream import dream_consolidate
 from skillopt_sleep.evidence import EvidenceLog
 from skillopt_sleep.handoff_backend import PendingCalls
-from skillopt_sleep.harvest_sources import harvest_for_config
+from skillopt_sleep.harvest import format_harvest_note
+from skillopt_sleep.harvest_sources import harvest_for_config, normalize_transcript_source
 from skillopt_sleep.memory import ensure_skill_scaffold
 from skillopt_sleep.mine import group_tasks_by_skill_hint, mine
-from skillopt_sleep.replay import aggregate_scores, replay_batch
 from skillopt_sleep.multi_skill import (
     BUDGET_REACHED,
     SKIPPED,
@@ -41,6 +41,7 @@ from skillopt_sleep.multi_skill import (
     consolidate_groups,
     skill_group_reports,
 )
+from skillopt_sleep.replay import aggregate_scores, replay_batch
 from skillopt_sleep.skill_resolver import resolve_skill, skill_search_roots
 from skillopt_sleep.staging import (
     SkillProposal,
@@ -176,6 +177,24 @@ def _make_backend_key(backend: Backend) -> str:
     name = str(getattr(backend, "name", backend.__class__.__name__) or "")
     model = str(getattr(backend, "model", "") or "")
     return f"{name}::{model}"
+
+
+def _claude_isolation_modes(backend: Backend, *, reset: bool = False) -> dict[str, list[str]]:
+    """Keep per-night mode evidence for direct and split-role backends."""
+    roles = {
+        "backend": backend,
+        "optimizer": getattr(backend, "optimizer", None),
+        "target": getattr(backend, "target", None),
+    }
+    modes = {}
+    for role, resolved in roles.items():
+        used = getattr(resolved, "isolation_modes_used", None)
+        if used is not None:
+            if reset:
+                used.clear()
+            elif used:
+                modes[role] = sorted(used)
+    return modes
 
 
 def _check_model_change(
@@ -325,6 +344,81 @@ def _report_score(value: object) -> str:
     return f"{score:.3f}" if math.isfinite(score) else "—"
 
 
+def _edit_sources_md(edit) -> str:
+    """Render structured evidence provenance without implying causal attribution."""
+    tasks = [str(value) for value in getattr(edit, "source_task_ids", []) if value]
+    sessions = [str(value) for value in getattr(edit, "source_session_ids", []) if value]
+    if not tasks and not sessions:
+        return ""
+    task_text = ", ".join(f"`{_markdown_text(value)}`" for value in tasks) or "—"
+    session_text = ", ".join(
+        f"`{_markdown_text(value)}`" for value in sessions
+    ) or "—"
+    return (
+        f"  \n  _source task IDs: {task_text}; "
+        f"source session IDs: {session_text}_"
+    )
+
+
+_ABLATION_EDIT_CHARS = 80
+
+
+def _edit_ablation_md(rows: object) -> List[str]:
+    """Render one trial's leave-one-out edit ablation as a Markdown table."""
+    if not isinstance(rows, list):
+        return []
+    rows = [row for row in rows if isinstance(row, dict)]
+    if not rows:
+        return []
+    lines = [
+        "#### Leave-one-out edit ablation",
+        "",
+        "_Observed change on one replay, not a causal attribution. \"With\" is "
+        "the replay that passed the gate, so it is selected for scoring high; "
+        "\"Without\" is one further replay of the candidate minus that edit. "
+        "Rows therefore lean toward `higher with edit`, and a nondeterministic "
+        "backend or judge can move any row by noise._",
+        "",
+        "| Edit | With | Without | Observed (one replay) | Task changes |",
+        "|---|---:|---:|---|---|",
+    ]
+    for position, row in enumerate(rows, start=1):
+        text = str(row.get("content") or row.get("anchor") or "")
+        if len(text) > _ABLATION_EDIT_CHARS:
+            text = text[:_ABLATION_EDIT_CHARS] + "…"
+        op = _markdown_table_text(row.get("op", ""))
+        edit = f"{position}. \\[{op}\\] {_markdown_table_text(text)}"
+        observed = _markdown_table_text(
+            str(row.get("observed_change", "unmeasured")).replace("_", " ")
+        )
+        details = []
+        if row.get("note"):
+            details.append(_markdown_table_text(row["note"]))
+        co_dropped = [
+            str(index + 1)
+            for index in row.get("co_dropped", [])
+            if isinstance(index, int)
+        ]
+        if co_dropped:
+            details.append("also removes edit " + ", ".join(co_dropped))
+        if details:
+            observed += f" ({'; '.join(details)})"
+        changes = "; ".join(
+            f"`{_markdown_table_text(change.get('task_id', ''))}` "
+            f"{_report_score(change.get('score_without'))} → "
+            f"{_report_score(change.get('score_with'))}"
+            for change in row.get("task_changes", [])
+            if isinstance(change, dict)
+        ) or "—"
+        lines.append(
+            f"| {edit} | {_report_score(row.get('score_with'))} "
+            f"| {_report_score(row.get('score_without'))} "
+            f"| {observed} | {changes} |"
+        )
+    lines.append("")
+    return lines
+
+
 def _render_report_md(report: SleepReport, cfg: SleepConfig) -> str:
     project = _markdown_text(report.project)
     backend = _markdown_text(cfg.get("backend"))
@@ -349,6 +443,9 @@ def _render_report_md(report: SleepReport, cfg: SleepConfig) -> str:
         f"- tokens used: {report.tokens_used}",
         "",
     ]
+    if cfg.get("gate_edit_ablation", False):
+        # Listed only when on, so the default report is byte-identical.
+        lines.insert(-2, "- edit ablation: enabled")
     gate_on = str(cfg.get("gate_mode", "on")).strip().lower() not in {
         "off", "none", "false", "greedy",
     }
@@ -398,6 +495,13 @@ def _render_report_md(report: SleepReport, cfg: SleepConfig) -> str:
                     f"| {candidate_score} | {status} |"
                 )
             lines.append("")
+            lines.extend(_edit_ablation_md(trial.get("edit_ablation")))
+    if any((report.edits, report.rejected_edits, report.unmatched_edits)):
+        lines.append(
+            "_Edit source IDs list the task evidence supplied to reflection; "
+            "they do not claim which task caused a particular edit._"
+        )
+        lines.append("")
     if report.edits:
         lines.append("## Accepted edits")
         for e in report.edits:
@@ -405,8 +509,9 @@ def _render_report_md(report: SleepReport, cfg: SleepConfig) -> str:
             op = _markdown_text(e.op)
             content = _markdown_text(e.content)
             rationale = _markdown_text(e.rationale)
+            sources = _edit_sources_md(e)
             lines.append(
-                f"- \\[{target}/{op}\\] {content}  \n  _why: {rationale}_"
+                f"- \\[{target}/{op}\\] {content}  \n  _why: {rationale}_{sources}"
             )
         lines.append("")
     if report.rejected_edits:
@@ -420,7 +525,9 @@ def _render_report_md(report: SleepReport, cfg: SleepConfig) -> str:
             target = _markdown_text(e.target)
             op = _markdown_text(e.op)
             content = _markdown_text(e.content)
-            lines.append(f"- \\[{target}/{op}\\] {content}")
+            lines.append(
+                f"- \\[{target}/{op}\\] {content}{_edit_sources_md(e)}"
+            )
         lines.append("")
     if report.unmatched_edits:
         lines.append("## Proposed but changed nothing (never reached the gate)")
@@ -432,12 +539,13 @@ def _render_report_md(report: SleepReport, cfg: SleepConfig) -> str:
             target = _markdown_text(e.target)
             op = _markdown_text(e.op)
             content = _markdown_text(e.content)
+            sources = _edit_sources_md(e)
             anchor = (
                 f"  \n  _anchor: `{_markdown_text(e.anchor)}`_"
                 if e.anchor
                 else ""
             )
-            lines.append(f"- \\[{target}/{op}\\] {content}{anchor}")
+            lines.append(f"- \\[{target}/{op}\\] {content}{anchor}{sources}")
         lines.append("")
     if report.skill_groups:
         # The reviewer decides per skill, so the per-skill verdicts belong on
@@ -675,6 +783,8 @@ def run_sleep_cycle(
         it can inspect the backend's pending calls after the run.
     """
     cfg = cfg or load_config()
+    # Checked before the night writes anything (state, staging dir, evidence).
+    harvest_source = normalize_transcript_source(cfg.get("transcript_source"))
     budget = _night_token_budget(cfg)
     state = SleepState.load(cfg.state_path)
     project = _project_paths(cfg)
@@ -696,6 +806,7 @@ def run_sleep_cycle(
         project_dir=project,
     )
     _check_model_change(cfg, state, backend)  # F16: warn if model changed between nights
+    _claude_isolation_modes(backend, reset=True)
     night = state.begin_night(clock)
     started = _now_iso(clock)
     backend.preferences = cfg.get("preferences", "")
@@ -748,7 +859,8 @@ def run_sleep_cycle(
         cycle_config = {k: cfg.get(k) for k in (
             "backend", "model", "optimizer_backend", "optimizer_model",
             "target_backend", "target_model", "gate_mode", "gate_metric",
-            "gate_mixed_weight", "gate_no_regression", "edit_budget",
+            "gate_mixed_weight", "gate_no_regression",
+            "gate_edit_ablation", "edit_budget",
             "holdout_fraction", "val_fraction", "test_fraction",
             "dream_rollouts", "dream_factor", "recall_k",
             "max_tasks_per_night", "max_tokens_per_night",
@@ -788,13 +900,17 @@ def run_sleep_cycle(
     )
 
     # ── 1+2. harvest + mine (unless seed_tasks injected) ─────────────────
+    # The harvest cursor is per (project, source): each source reads its own
+    # store, so one shared cursor would make a source skip its sessions (#312).
+    # harvest_source is the canonical name harvest_for_config reads.
     digests: List[SessionDigest] = []
     if seed_tasks is not None:
         tasks = seed_tasks
         n_sessions = 0
         _progress(cfg, f"using {len(tasks)} seeded tasks")
     else:
-        since = state.last_harvest_for(project)
+        since = state.last_harvest_for(project, harvest_source)
+        harvest_stats: Dict[str, int] = {}
         # On first run (no prior harvest), apply lookback_hours so we don't
         # scan the entire transcript history and trigger massive LLM mining.
         if since is None:
@@ -810,15 +926,19 @@ def run_sleep_cycle(
             candidate_limit = max(max_tasks, max_tasks * 3)
         _progress(
             cfg,
-            f"harvest start: source={cfg.get('transcript_source')} max_sessions={max_sessions}",
+            f"harvest start: source={harvest_source} max_sessions={max_sessions}",
         )
         digests = harvest_for_config(
             cfg,
             since_iso=since,
             limit=max_sessions,
+            stats=harvest_stats,
         )
         n_sessions = len(digests)
-        _progress(cfg, f"harvest done: sessions={n_sessions}")
+        _progress(
+            cfg,
+            f"harvest done: sessions={n_sessions}{format_harvest_note(harvest_stats)}",
+        )
         if ev is not None:
             # The transcript end of the evidentiary chain: which sessions were
             # even considered, and what signals they carried into mining.
@@ -889,7 +1009,7 @@ def run_sleep_cycle(
     if not tasks:
         report.ended_at = _now_iso(clock)
         report.notes.append("no tasks mined — nothing to consolidate")
-        state.set_last_harvest(project, started)
+        state.set_last_harvest(project, started, harvest_source)
         state.record_night({"night": night, "accepted": False, "n_tasks": 0})
         if not dry_run:
             state.save()
@@ -909,6 +1029,16 @@ def run_sleep_cycle(
     history_tasks = []
     if recall_k > 0:
         history_tasks = [TaskRecord.from_dict(d) for d in state.task_archive()]
+    # Edit ablation is report-only. Its replays are queued here and run only
+    # after every step that reads tonight's token budget (this consolidation,
+    # the held-out test replay and each fan-out group), so they can use
+    # leftover budget but never change what those steps decide.
+    ablation_queue: List[Callable[[], bool]] = []
+    ablation_kwargs: Dict[str, object] = (
+        {"edit_ablation_queue": ablation_queue}
+        if cfg.get("gate_edit_ablation", False)
+        else {}
+    )
     try:
         result = dream_consolidate(
             backend, tasks, skill, memory,
@@ -917,14 +1047,16 @@ def run_sleep_cycle(
             dream_rollouts=int(cfg.get("dream_rollouts", 1) or 1),
             dream_factor=int(cfg.get("dream_factor", 0) or 0),
             edit_budget=cfg.get("edit_budget", 4),
-            gate_metric=cfg.get("gate_metric", "mixed"),
+            gate_metric=str(cfg.get("gate_metric") or "mixed").strip().lower(),
             gate_mixed_weight=cfg.get("gate_mixed_weight", 0.5),
             gate_no_regression=cfg.get("gate_no_regression", False),
+            gate_edit_ablation=cfg.get("gate_edit_ablation", False),
             gate_mode=cfg.get("gate_mode", "on"),
             evolve_skill=cfg.get("evolve_skill", True),
             evolve_memory=cfg.get("evolve_memory", True),
             night=night,
             budget_exhausted=budget_exhausted,
+            **ablation_kwargs,
         )
     except CursorBackendError:
         _discard_unstaged_evidence(staging_dir_pre)
@@ -1023,13 +1155,15 @@ def run_sleep_cycle(
                     dream_rollouts=int(cfg.get("dream_rollouts", 1) or 1),
                     dream_factor=int(cfg.get("dream_factor", 0) or 0),
                     edit_budget=cfg.get("edit_budget", 4),
-                    gate_metric=cfg.get("gate_metric", "mixed"),
+                    gate_metric=str(cfg.get("gate_metric") or "mixed").strip().lower(),
                     gate_mixed_weight=cfg.get("gate_mixed_weight", 0.5),
                     gate_no_regression=cfg.get("gate_no_regression", False),
+                    gate_edit_ablation=cfg.get("gate_edit_ablation", False),
                     gate_mode=cfg.get("gate_mode", "on"),
                     evolve_skill=cfg.get("evolve_skill", True),
                     night=night,
                     budget_exhausted=budget_exhausted,
+                    **ablation_kwargs,
                 )
             except CursorBackendError:
                 _discard_unstaged_evidence(staging_dir_pre)
@@ -1064,6 +1198,28 @@ def run_sleep_cycle(
                 row.reason = str(redact_secrets(row.reason))
             report.skill_groups = group_rows
 
+    # ── 4c. deferred edit ablation (report-only) ─────────────────────────
+    # Every decision of the night is final here. The replays below are
+    # ordinary model calls: their tokens are part of "tokens used" and count
+    # toward max_tokens_per_night, which is checked before each of them.
+    # A replay that fails is contained by the queued run itself: its rows are
+    # unmeasured and the night is staged as decided. Only cycle-level errors
+    # reach this handler.
+    if ablation_queue:
+        _progress(cfg, "edit ablation start")
+        try:
+            if run_edit_ablations(ablation_queue):
+                budget_skipped.append("edit ablation")
+        except CursorBackendError:
+            _discard_unstaged_evidence(staging_dir_pre)
+            raise
+        report.gate_trials = redact_secrets(getattr(result, "gate_trials", []))
+
+    isolation_modes = _claude_isolation_modes(backend)
+    for role, modes in isolation_modes.items():
+        report.notes.append(
+            f"Claude replay isolation ({role}): " + ", ".join("--" + mode for mode in modes)
+        )
     report.tokens_used = backend.tokens_used()
     report.ended_at = _now_iso(clock)
     if budget_skipped:
@@ -1123,7 +1279,7 @@ def run_sleep_cycle(
             report_md=report_md,
             out_dir=staging_dir_pre,
             skill_proposals=skill_proposals,
-            skill_roots=skill_search_roots(cfg) if skill_proposals else (),
+            skill_roots=skill_search_roots(cfg),
         )
         if ev is not None:
             ev.log("stage", "staged", staging_dir=staging_dir,
@@ -1143,11 +1299,13 @@ def run_sleep_cycle(
                     json_safe({
                         "night": night,
                         "backend": cfg.get("backend"),
+                        "claude_isolation_modes": isolation_modes,
                         "opencode_tool_replay": (
                             cfg.get("opencode_tool_replay", False) is True
                         ),
                         "gate_mode": cfg.get("gate_mode"),
                         "gate_no_regression": cfg.get("gate_no_regression", False),
+                        "gate_edit_ablation": cfg.get("gate_edit_ablation", False),
                         "n_tasks": len(tasks),
                         "baseline_score": (
                             result.baseline_score if scores_measured else None
@@ -1176,7 +1334,7 @@ def run_sleep_cycle(
                 )
         except Exception:
             pass
-        state.set_last_harvest(project, started)
+        state.set_last_harvest(project, started, harvest_source)
         night_scores = (
             {"baseline": result.baseline_score, "candidate": result.candidate_score}
             if scores_measured
@@ -1189,7 +1347,7 @@ def run_sleep_cycle(
         state.set_last_model_key(_make_backend_key(backend))  # F16: track resolved model
         # ── 6. adopt (opt-in) ────────────────────────────────────────────
         if cfg.get("auto_adopt") and result.accepted:
-            adopted_paths = adopt_staging(staging_dir)
+            adopted_paths = adopt_staging(staging_dir, cfg=cfg)
             adopted = bool(adopted_paths)
         state.save()
 

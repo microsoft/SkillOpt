@@ -12,14 +12,21 @@ import math
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
-from skillopt_sleep.backend import Backend
+from skillopt_sleep.backend import Backend, CursorBackendError
 
 # Self-contained validation gate (vendored from SkillOpt; zero dependency on the
 # research package, so this open-source tool stays decoupled from the paper code).
 from skillopt_sleep.gate import evaluate_gate, select_gate_score
+from skillopt_sleep.handoff_backend import PendingCalls
 from skillopt_sleep.memory import apply_edits_detailed
 from skillopt_sleep.replay import aggregate_scores, replay_batch
-from skillopt_sleep.types import EditRecord, ReplayResult, TaskRecord
+from skillopt_sleep.staging import StagingError
+from skillopt_sleep.types import (
+    EditRecord,
+    ReplayResult,
+    TaskRecord,
+    attach_edit_provenance,
+)
 
 _HAVE_REPO_GATE = True
 
@@ -67,6 +74,19 @@ class ConsolidationResult:
     budget_skipped: List[str] = field(default_factory=list)
 
 
+def task_content_key(task: TaskRecord) -> Tuple[str, str]:
+    """What a task asks, independent of its id.
+
+    Task ids hash the project with the intent and differ between miners, so
+    two records of the same request can carry different ids. The key is the
+    case- and whitespace-normalized intent plus context excerpt.
+    """
+    def _norm(text: str) -> str:
+        return " ".join(str(text or "").lower().split())
+
+    return _norm(task.intent), _norm(task.context_excerpt)
+
+
 def _split(tasks: List[TaskRecord]) -> Tuple[List[TaskRecord], List[TaskRecord], bool]:
     """Return ``(train_tasks, val_tasks, holdout_leaked)``.
 
@@ -75,7 +95,10 @@ def _split(tasks: List[TaskRecord]) -> Tuple[List[TaskRecord], List[TaskRecord],
     (replay->train, holdout->val) for robustness.
 
     ``holdout_leaked`` is True when val is not disjoint from train — i.e. the
-    gate would score the very tasks the edits were derived from. A single mined
+    gate would score the very tasks the edits were derived from. Disjointness
+    is checked by id AND by :func:`task_content_key`, so a val task's twin
+    under another id (for example one recalled from another project's archive)
+    also counts as a leak. A single mined
     task that carries a train/val (or legacy) split always lands here; a lone
     ``test`` task instead yields empty train/val and no gate, so it is not
     flagged as leaked. Such a non-disjoint comparison cannot detect overfitting,
@@ -100,7 +123,8 @@ def _split(tasks: List[TaskRecord]) -> Tuple[List[TaskRecord], List[TaskRecord],
         leaked = leaked or bool(train)
     if not leaked and train and val:
         train_ids = {t.id for t in train}
-        if any(t.id in train_ids for t in val):
+        train_keys = {task_content_key(t) for t in train}
+        if any(t.id in train_ids or task_content_key(t) in train_keys for t in val):
             leaked = True
     return train, val, leaked
 
@@ -183,6 +207,63 @@ def _task_deltas(
     return out
 
 
+def _ablation_observed_change(
+    score_with: float | None,
+    score_without: float | None,
+    task_rows: List[dict],
+) -> str:
+    """Name how the gate score with one edit compares to the score without it.
+
+    ``higher_with_edit`` means the candidate scored higher with the edit than
+    without it, ``lower_with_edit`` the reverse, and ``no_change`` that the two
+    scores are equal. This is one observation, not a causal attribution: the
+    "with" score is the replay that passed the gate, the "without" score is a
+    single further replay. A comparison with a missing or non-finite score
+    observes nothing, so it is ``unmeasured``.
+    """
+    if score_with is None or score_without is None:
+        return "unmeasured"
+    if not (math.isfinite(score_with) and math.isfinite(score_without)):
+        return "unmeasured"
+    if any(not row.get("scores_are_finite", True) for row in task_rows):
+        return "unmeasured"
+    if score_with > score_without:
+        return "higher_with_edit"
+    if score_with < score_without:
+        return "lower_with_edit"
+    return "no_change"
+
+
+def _ablation_task_changes(task_rows: List[dict]) -> List[dict]:
+    """Keep the validation tasks whose score differs with and without an edit."""
+    return [
+        {
+            "task_id": row["task_id"],
+            "tags": row["tags"],
+            "score_without": row["baseline_score"],
+            "score_with": row["candidate_score"],
+            "status": row["status"],
+        }
+        for row in task_rows
+        if row["status"] != "unchanged"
+    ]
+
+
+def run_edit_ablations(queue: List[Callable[[], bool]]) -> bool:
+    """Run edit ablations that ``consolidate`` deferred, then empty the queue.
+
+    A caller that runs several consolidations under one token budget passes
+    the same list to each as ``edit_ablation_queue`` and calls this once every
+    decision that reads the budget has been made. Returns True when at least
+    one ablation replay was skipped because the budget was spent.
+    """
+    budget_skipped = False
+    while queue:
+        run = queue.pop(0)
+        budget_skipped = run() or budget_skipped
+    return budget_skipped
+
+
 def consolidate(
     backend: Backend,
     tasks: List[TaskRecord],
@@ -193,12 +274,15 @@ def consolidate(
     gate_metric: str = "mixed",
     gate_mixed_weight: float = 0.5,
     gate_no_regression: bool = False,
+    gate_edit_ablation: bool = False,
     gate_mode: str = "on",       # "on" (hard/soft per gate_metric) | "off" (greedy)
     rollouts_k: int = 1,         # >1 => multi-rollout contrastive reflection
     evolve_skill: bool = True,
     evolve_memory: bool = True,
     night: int = 1,
     budget_exhausted: Optional[Callable[[], bool]] = None,
+    edit_ablation_queue: Optional[List[Callable[[], bool]]] = None,
+    skill_name: str = "",
 ) -> ConsolidationResult:
     """Run one consolidation epoch: reflect -> bounded edit -> gate.
 
@@ -216,6 +300,36 @@ def consolidate(
     still rests on complete evidence. When the final replay is skipped, the
     decision uses the validation replay that already scored the final skill
     and memory: the baseline replay, or the trial replay of the last kept edit.
+
+    ``gate_edit_ablation`` replays, for each edit of an accepted skill or
+    memory trial, the candidate without that one edit, and records the
+    observed score difference on the trial under ``edit_ablation``. It runs
+    only after the final decision of an accepted epoch, so no decision reads
+    its rows and none of its replays spends budget a decision still needs. It
+    costs up to one validation replay per edit of a multi-edit trial; the
+    budget is checked before each replay, and replays that do not start are
+    reported as ``unmeasured`` under a single ``edit ablation`` entry in
+    ``budget_skipped``.
+
+    One budget often spans several consolidations (the nightly aggregate run,
+    then each fan-out group). Such a caller passes one list as
+    ``edit_ablation_queue``: this epoch's ablation is appended to it instead
+    of being run here, and the caller runs it with
+    :func:`run_edit_ablations` once every consolidation has decided.
+
+    An ablation that raises does not cost the epoch its result, on either
+    path: the decision is already made. The row being measured is
+    ``unmeasured`` with a note, a ``gate`` / ``edit_ablation_failed`` event is
+    logged, and no further ablation replay of this epoch starts. Only
+    ``PendingCalls``, ``CursorBackendError`` and ``StagingError`` propagate,
+    as they do from a group in ``consolidate_groups``.
+
+    ``skill_name`` labels this epoch's ablation events. They are logged after
+    every decision, so in fan-out they sit at the end of the evidence log,
+    away from their group's other events. Each one carries ``skill``,
+    ``night`` and ``trial_index`` (the trial's position in ``gate_trials``),
+    so it can be matched to its trial without comparing edit content. Leave
+    ``skill_name`` empty for a run that is not a per-skill group.
     """
     from skillopt_sleep import evidence as evlog
     ev = evlog.get(backend)
@@ -260,6 +374,8 @@ def consolidate(
         base_pairs = replay_batch(backend, val_tasks, skill, memory)
         base_hard, base_soft = aggregate_scores(base_pairs)
         holdout_detail = _holdout_detail(base_pairs)
+    # Sleep consolidation defaults missing/null gate_metric to "mixed", matching sleep config.
+    gate_metric = (gate_metric or "mixed").strip().lower()
     base_score = select_gate_score(base_hard, base_soft, gate_metric, gate_mixed_weight)
     if ev is not None:
         ev.log("gate", "baseline", gate_mode=("off" if gate_off else "on"),
@@ -283,6 +399,168 @@ def consolidate(
     def _edits_payload(edits: List[EditRecord]) -> List[dict]:
         return [{"op": e.op, "content": e.content, "anchor": e.anchor,
                  "rationale": e.rationale} for e in edits]
+
+    # Accepted trials waiting for their edit ablation. Only bookkeeping happens
+    # while the epoch is still deciding: every ablation replay is deferred
+    # until after the final decision, so it cannot spend budget that the
+    # memory step, the final validation replay or a later epoch still checks.
+    pending_ablations: List[dict] = []
+
+    def _ablate_edits(
+        plan: dict, budget_spent: bool, failure: str
+    ) -> Tuple[List[dict], bool, str]:
+        """Leave-one-out replay of one accepted trial.
+
+        For each applied edit, rebuild the candidate from the pre-trial
+        document without that edit and score it on the same validation tasks.
+        Two cases need no replay: the document is the same without the edit
+        (another edit of the trial overrides it), and no edit is left once it
+        is removed, which is the pre-trial document ``prior_pairs`` scored.
+
+        The budget is checked before every replay. Returns the rows and
+        whether the budget is spent, so a later trial does not start a replay
+        the budget no longer covers.
+
+        The epoch has already decided, so an error here must not cost it its
+        result. A row whose replay or scoring raises is ``unmeasured``, the
+        error is logged, and no further replay starts: ``failure`` carries the
+        error to the rows and trials that follow and is returned with the
+        rows. ``PendingCalls``, ``CursorBackendError`` and ``StagingError``
+        still propagate, as the cycle-level control flow they are.
+        """
+        which = plan["which"]
+        doc, new_doc, applied = plan["doc"], plan["new_doc"], plan["applied"]
+        with_pairs, with_score = plan["with_pairs"], plan["with_score"]
+        # Where this trial sits in the epoch's gate_trials. Ablation events are
+        # logged after every decision (in fan-out, after every group), so they
+        # name their trial instead of relying on their place in the log.
+        trial_index = next(
+            (i for i, trial in enumerate(gate_trials) if trial is plan["trial"]),
+            None,
+        )
+        rows: List[dict] = []
+        for index, edit in enumerate(applied):
+            remaining = [e for j, e in enumerate(applied) if j != index]
+            without_doc, still_applied, _unmatched = apply_edits_detailed(
+                doc, remaining
+            )
+            kept = {id(e) for e in still_applied}
+            # Edits that only matched because of the removed one (an anchor it
+            # added) drop out with it; name them so the row is not read as an
+            # observation about a single edit.
+            co_dropped = [
+                j for j, e in enumerate(applied)
+                if j != index and id(e) not in kept
+            ]
+            replayed = False
+            note = ""
+            without_score: Optional[float] = None
+            task_rows: List[dict] = []
+            try:
+                without_pairs: Optional[List[Tuple[TaskRecord, ReplayResult]]]
+                if not still_applied:
+                    without_pairs = plan["prior_pairs"]
+                    note = "scored by the replay that preceded this trial"
+                elif without_doc == new_doc:
+                    without_pairs = with_pairs
+                    note = "document is the same without this edit"
+                elif failure:
+                    without_pairs = None
+                    note = "not replayed: ablation stopped after a failure"
+                else:
+                    if not budget_spent and budget_exhausted is not None:
+                        budget_spent = bool(budget_exhausted())
+                        if budget_spent and ev is not None:
+                            ev.log("budget", "skip", step="edit ablation",
+                                   night=night)
+                    if budget_spent:
+                        without_pairs = None
+                        note = "not replayed: token budget spent"
+                    else:
+                        evlog.set_phase(backend, f"gate_ablation:{which}")
+                        without_pairs = replay_batch(
+                            backend,
+                            val_tasks,
+                            without_doc if which == "skill" else plan["skill"],
+                            without_doc if which == "memory" else plan["memory"],
+                        )
+                        replayed = True
+                if without_pairs is not None:
+                    task_rows = _task_deltas(
+                        val_tasks, without_pairs, with_pairs,
+                        gate_metric, gate_mixed_weight,
+                    )
+                    # Assigned last: a row whose scoring raised has no score,
+                    # which is what reports it as unmeasured below.
+                    h, s = aggregate_scores(without_pairs)
+                    without_score = select_gate_score(
+                        h, s, gate_metric, gate_mixed_weight
+                    )
+            except (PendingCalls, CursorBackendError, StagingError):
+                # Cycle-level control flow (a paused handoff night, Cursor's
+                # fail-closed path), not evidence about one edit.
+                raise
+            except Exception as exc:
+                failure = f"{type(exc).__name__}: {exc}"[:300]
+                note = f"ablation failed: {failure}"
+                if ev is not None:
+                    ev.log("gate", "edit_ablation_failed", target=which,
+                           skill=skill_name, night=night,
+                           trial_index=trial_index, edit_index=index,
+                           error=failure)
+            observed = _ablation_observed_change(
+                with_score, without_score, task_rows
+            )
+            if observed == "unmeasured":
+                # A missing or non-finite score compares nothing. Report no
+                # score and no per-task direction for it, instead of a mean
+                # over an incomplete slice or the fail-closed "regressed"
+                # label the gate uses for the same condition.
+                without_score = None
+                task_rows = []
+                note = note or "a validation score was missing or non-finite"
+            rows.append({
+                "edit_index": index,
+                "target": which,
+                "op": edit.op,
+                "content": edit.content,
+                "anchor": edit.anchor,
+                "source_task_ids": list(edit.source_task_ids),
+                "source_session_ids": list(edit.source_session_ids),
+                "score_with": _finite_score(with_score),
+                "score_without": (
+                    None if without_score is None
+                    else _finite_score(without_score)
+                ),
+                "observed_change": observed,
+                "replayed": replayed,
+                "note": note,
+                "co_dropped": co_dropped,
+                "task_changes": _ablation_task_changes(task_rows),
+            })
+        if ev is not None:
+            ev.log("gate", "edit_ablation", target=which,
+                   skill=skill_name, night=night, trial_index=trial_index,
+                   n_edits=len(applied),
+                   n_replays=sum(1 for row in rows if row["replayed"]),
+                   rows=rows)
+        return rows, budget_spent, failure
+
+    def _run_pending_ablations() -> bool:
+        """Ablate every accepted trial of this epoch, in trial order.
+
+        Returns True when a replay was skipped because the budget was spent.
+        A failed ablation is not a budget skip and is not raised: it is
+        reported on its rows and in the evidence log.
+        """
+        budget_spent = False
+        failure = ""
+        for plan in pending_ablations:
+            rows, budget_spent, failure = _ablate_edits(
+                plan, budget_spent, failure
+            )
+            plan["trial"]["edit_ablation"] = rows
+        return budget_spent
 
     def _gate_apply(doc: str, edits: List[EditRecord], which: str) -> str:
         nonlocal cand_skill, cand_memory, base_score, current_pairs
@@ -339,6 +617,21 @@ def consolidate(
                    task_deltas=task_deltas,
                    n_edits=len(applied))
         if improved:
+            if gate_edit_ablation:
+                # Bookkeeping only. The other target's document is captured
+                # now because it can change before the ablation runs.
+                pending_ablations.append({
+                    "trial": gate_trials[-1],
+                    "which": which,
+                    "doc": doc,
+                    "new_doc": new_doc,
+                    "applied": list(applied),
+                    "with_pairs": pairs,
+                    "with_score": cand_score,
+                    "prior_pairs": current_pairs,
+                    "skill": cand_skill,
+                    "memory": cand_memory,
+                })
             base_score = cand_score
             current_pairs = pairs
             all_applied.extend(applied)
@@ -386,10 +679,16 @@ def consolidate(
                     failures, successes, cand_skill, cand_memory,
                     edit_budget=edit_budget, evolve_skill=True, evolve_memory=False,
                 )
+                edits = attach_edit_provenance(
+                    edits, [task for task, _result in failures]
+                )
         else:
             edits = backend.reflect(
                 failures, successes, cand_skill, cand_memory,
                 edit_budget=edit_budget, evolve_skill=True, evolve_memory=False,
+            )
+            edits = attach_edit_provenance(
+                edits, [task for task, _result in failures]
             )
         cand_skill = _gate_apply(cand_skill, edits, "skill")
 
@@ -402,6 +701,9 @@ def consolidate(
         edits_m = backend.reflect(
             failures2, successes2, cand_skill, cand_memory,
             edit_budget=edit_budget, evolve_skill=False, evolve_memory=True,
+        )
+        edits_m = attach_edit_provenance(
+            edits_m, [task for task, _result in failures2]
         )
         cand_memory = _gate_apply(cand_memory, edits_m, "memory")
 
@@ -523,6 +825,20 @@ def consolidate(
                n_rejected=len(all_rejected),
                n_unmatched=len(all_unmatched), night=night)
 
+    # Read the backend's diagnostics before ablation can add calls of its own.
+    reflect_raw = getattr(backend, "last_reflect_raw", "") or ""
+    call_error = getattr(backend, "last_call_error", "") or ""
+
+    # ── edit ablation (report-only, after every decision of this epoch) ───
+    # A rejected epoch has no accepted edit to describe, so nothing is replayed.
+    if gate_edit_ablation and accepted and pending_ablations:
+        if edit_ablation_queue is not None:
+            # The caller still has budget-dependent decisions to make (later
+            # fan-out groups, the held-out test replay) and runs this itself.
+            edit_ablation_queue.append(_run_pending_ablations)
+        elif _run_pending_ablations():
+            budget_skipped.append("edit ablation")
+
     return ConsolidationResult(
         accepted=accepted,
         gate_action=action,
@@ -537,8 +853,8 @@ def consolidate(
         holdout_candidate=final_hard,
         holdout_detail=holdout_detail,
         gate_trials=gate_trials,
-        reflect_raw=getattr(backend, "last_reflect_raw", "") or "",
-        call_error=getattr(backend, "last_call_error", "") or "",
+        reflect_raw=reflect_raw,
+        call_error=call_error,
         holdout_leaked=holdout_leaked,
         budget_skipped=budget_skipped,
     )

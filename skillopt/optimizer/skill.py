@@ -41,19 +41,22 @@ def _earliest_protected_start(skill: str) -> int:
 
 
 def _is_in_protected_region(skill: str, target: str) -> bool:
-    """Check if *target* text falls within any protected region."""
+    """Check if *target* text overlaps any protected region, markers included."""
     if not target:
         return False
     target_idx = skill.find(target)
     if target_idx == -1:
         return False
+    target_end = target_idx + len(target)
     for start_marker, end_marker in _PROTECTED_REGIONS:
         start_idx = skill.find(start_marker)
         end_idx = skill.find(end_marker)
         if start_idx == -1 or end_idx == -1:
             continue
         region_end = end_idx + len(end_marker)
-        if start_idx <= target_idx < region_end:
+        # A target that starts in editable text but runs into the region would
+        # let replace/delete remove the start marker and expose its content.
+        if target_idx < region_end and target_end > start_idx:
             return True
     return False
 
@@ -116,8 +119,13 @@ def _apply_edit_with_report(skill: str, edit: EditType | dict) -> tuple[str, dic
             report["status"] = "applied_insert_after_fallback_append"
             return skill.rstrip() + "\n\n" + content + "\n", report
         idx = skill.index(target) + len(target)
-        newline = skill.find("\n", idx)
-        insert_at = newline + 1 if newline != -1 else len(skill)
+        if target.endswith("\n"):
+            # The target already ends its line: insert right here, not after
+            # the line that follows it.
+            insert_at = idx
+        else:
+            newline = skill.find("\n", idx)
+            insert_at = newline + 1 if newline != -1 else len(skill)
         report["status"] = "applied_insert_after"
         return skill[:insert_at] + "\n" + content + "\n" + skill[insert_at:], report
 

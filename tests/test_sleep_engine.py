@@ -82,6 +82,205 @@ class TestHarvest(unittest.TestCase):
         self.assertTrue(_is_meta_prompt("<system-reminder>x</system-reminder>"))
         self.assertFalse(_is_meta_prompt("please refactor the auth module"))
 
+    def _write_claude_session(self, path, turns):
+        """Write one Claude Code transcript; ``turns`` are (role, text) pairs.
+
+        Records are an hour apart so the sub-3-second heuristic in
+        _is_headless_replay never decides these fixtures.
+        """
+        self._write_jsonl(path, [
+            {"type": role,
+             "timestamp": f"2026-10-15T0{index + 1}:00:00Z",
+             "cwd": "/repo/example",
+             "sessionId": os.path.splitext(os.path.basename(path))[0],
+             "message": {"role": role, "content": text}}
+            for index, (role, text) in enumerate(turns)
+        ])
+
+    def test_meta_prompt_keeps_pasted_user_content(self):
+        # issue #318: the desktop app delivers a pasted brief inside a tag
+        # pair carrying the same id. The user typed that brief, so it is user
+        # content, and dropping it left the session's follow-up as the intent.
+        from skillopt_sleep.harvest import _strip_host_wrappers
+
+        brief = ('<pasted_content id="a1b2">\n'
+                 'Install tool X into a dedicated folder, pin the version.\n'
+                 '</pasted_content id="a1b2">')
+
+        self.assertFalse(_is_meta_prompt(brief))
+        # the helper removes the tags only; callers strip the remainder
+        self.assertEqual(
+            _strip_host_wrappers(brief),
+            "\nInstall tool X into a dedicated folder, pin the version.\n",
+        )
+
+    def test_literal_pasted_content_in_a_request_is_user_text(self):
+        # #321 review: the wrapper is the host's only while it leads the
+        # message. A request that names the tag pair literally — inline code,
+        # a fenced XML example, a fixture carrying attributes — keeps it, in
+        # the harvested request and in the mined intent alike.
+        from skillopt_sleep.harvest import _strip_host_wrappers
+
+        inline = ("Add a parser test for the literal inline example "
+                  "`<pasted_content>LITERAL_XML_VALUE</pasted_content>`.")
+        fenced = ("Add a parser test for this fenced example:\n\n```xml\n"
+                  "<pasted_content>LITERAL_XML_VALUE</pasted_content>\n```")
+        attributed = ('Keep `<pasted_content id="a1b2">LITERAL_XML_VALUE'
+                      '</pasted_content id="a1b2">` in the fixture.')
+        for text in (inline, fenced, attributed):
+            self.assertEqual(_strip_host_wrappers(text), text)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "literal-session.jsonl")
+            self._write_claude_session(path, [
+                ("user", inline),
+                ("assistant", "Plan: ..."),
+                ("user", "Yes, go ahead."),
+                ("assistant", "Done."),
+            ])
+            digest = digest_transcript(path)
+
+        [task] = heuristic_mine([digest])
+        self.assertIn("<pasted_content>LITERAL_XML_VALUE</pasted_content>", task.intent)
+
+    def test_meta_prompt_filters_only_known_host_tags(self):
+        self.assertTrue(_is_meta_prompt("<local-command-stdout>ok</local-command-stdout>"))
+        self.assertTrue(_is_meta_prompt(
+            "<command-message>skillopt-sleep</command-message>\n"
+            "<command-name>/skillopt-sleep</command-name>"
+        ))
+        # VS Code Copilot Chat brackets each request's machine context the
+        # same way; it is host detail, not a prompt, and must stay out
+        # (tests/test_copilot_harvest.py pins the privacy boundary).
+        self.assertTrue(_is_meta_prompt(
+            "<environment_info>private machine context</environment_info>"
+        ))
+        # A wrapper the host does not own is user text, not noise: it must
+        # survive the filter with its content instead of being dropped for
+        # being wrapped in angle brackets, which is what lost pasted briefs.
+        self.assertFalse(_is_meta_prompt("<release-notes>Ship 1.4</release-notes>"))
+
+    def test_pasted_brief_becomes_the_mined_intent(self):
+        brief = ('<pasted_content id="a1b2">\n'
+                 'Install tool X into a dedicated folder, pin the version, '
+                 'back up the configs first.\n'
+                 '</pasted_content id="a1b2">')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "pasted-session.jsonl")
+            self._write_claude_session(path, [
+                ("user", brief),
+                ("assistant", "Plan: ..."),
+                ("user", "Yes, go ahead with option A."),
+                ("assistant", "Done."),
+            ])
+            digest = digest_transcript(path)
+
+        [task] = heuristic_mine([digest])
+        self.assertEqual(
+            task.intent,
+            "Install tool X into a dedicated folder, pin the version, back up the configs first.",
+        )
+        self.assertNotIn("pasted_content", task.intent)
+        # the follow-up stays available as constraint context, not as intent
+        self.assertIn("Yes, go ahead with option A.", task.context_excerpt)
+
+    def test_session_whose_only_user_turn_is_a_pasted_brief_survives_harvest(self):
+        from skillopt_sleep.harvest import harvest
+
+        brief = ('<pasted_content id="a1b2">\nInstall tool X into a dedicated folder.\n'
+                 '</pasted_content id="a1b2">')
+        with tempfile.TemporaryDirectory() as tmp:
+            project_dir = os.path.join(tmp, "projects", "-repo-example")
+            os.makedirs(project_dir)
+            self._write_claude_session(os.path.join(project_dir, "pasted-only.jsonl"), [
+                ("user", brief),
+                ("assistant", "Plan: ..."),
+                ("assistant", "Done."),
+            ])
+
+            digests = harvest(os.path.join(tmp, "projects"), scope="all")
+
+        self.assertEqual([d.session_id for d in digests], ["pasted-only"])
+        self.assertEqual(digests[0].user_prompts,
+                         ["Install tool X into a dedicated folder."])
+
+    def test_system_reminder_prefix_does_not_ride_into_the_intent(self):
+        request = "Yes: run the third review on range r2..abc1234 and update the report."
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "reminder-prefix.jsonl")
+            self._write_claude_session(path, [
+                ("user", "<system-reminder>\nStatus note injected by the host app.\n"
+                         f"</system-reminder>\n\n{request}"),
+                ("assistant", "Running the review."),
+            ])
+            digest = digest_transcript(path)
+
+        self.assertEqual(digest.user_prompts, [request])
+        [task] = heuristic_mine([digest])
+        self.assertEqual(task.intent, request)
+        self.assertNotIn("Status note", task.intent)
+
+    def test_host_only_transcript_does_not_take_a_session_slot(self):
+        from skillopt_sleep.harvest import harvest
+
+        # Review of #318: a record with no user intent must not be admitted
+        # before the cap. It mines nothing, so admitting it turns a night into
+        # zero tasks by displacing a real session with a newer host-only one.
+        with tempfile.TemporaryDirectory() as tmp:
+            project_dir = os.path.join(tmp, "projects", "-repo-example")
+            os.makedirs(project_dir)
+            host_only = os.path.join(project_dir, "host-note.jsonl")
+            self._write_jsonl(host_only, [
+                {"type": "user", "isMeta": True,
+                 "timestamp": "2026-10-15T09:00:00Z",
+                 "cwd": "/repo/example", "sessionId": "host-note",
+                 "message": {"role": "user",
+                             "content": "<local-command-stdout>ok</local-command-stdout>"}},
+                {"type": "assistant", "timestamp": "2026-10-15T09:00:30Z",
+                 "cwd": "/repo/example", "sessionId": "host-note",
+                 "message": {"role": "assistant", "content": "Noted."}},
+            ])
+            real = os.path.join(project_dir, "real-task.jsonl")
+            self._write_claude_session(real, [
+                ("user", "Fix the failing date parser test in module B."),
+                ("assistant", "Fixed."),
+            ])
+            os.utime(host_only, (2_000_000, 2_000_000))   # newer
+            os.utime(real, (1_000_000, 1_000_000))
+
+            digests = harvest(os.path.join(tmp, "projects"), scope="all", limit=1)
+
+        self.assertEqual([d.session_id for d in digests], ["real-task"])
+
+    def test_inline_code_system_reminder_example_is_user_text(self):
+        # Review of #318: the user quoting a reminder inside inline code was
+        # being deleted, which changed both the request and the mined intent.
+        request = ("How should I escape `<system-reminder>note</system-reminder>` "
+                   "inside my transcript fixture?")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "inline-example.jsonl")
+            self._write_claude_session(path, [
+                ("user", request),
+                ("assistant", "Use html.escape()."),
+            ])
+            digest = digest_transcript(path)
+
+        self.assertEqual(digest.user_prompts, [request])
+
+    def test_fenced_system_reminder_example_is_user_text(self):
+        request = ("This is what our host writes before a real request:\n"
+                   "```xml\n<system-reminder>\ncontext\n</system-reminder>\n```\n"
+                   "Please make the parser strip it.")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "fenced-example.jsonl")
+            self._write_claude_session(path, [
+                ("user", request),
+                ("assistant", "Will do."),
+            ])
+            digest = digest_transcript(path)
+
+        self.assertEqual(digest.user_prompts, [request])
+
     def _claude_session_with_injected_messages(self, tmp, follow_up):
         """A Claude Code session as written to disk when a skill is loaded.
 
@@ -589,6 +788,28 @@ class TestHarvest(unittest.TestCase):
 
         cursor_harvest.assert_not_called()
 
+    def test_harvest_for_config_rejects_unknown_source(self):
+        from skillopt_sleep.harvest_sources import SUPPORTED_SOURCES, harvest_for_config
+
+        cfg = load_config(transcript_source="unknown_engine", invoked_project="/repo/project")
+        with self.assertRaises(ValueError) as ctx:
+            harvest_for_config(cfg)
+
+        msg = str(ctx.exception)
+        self.assertIn("Unknown transcript source 'unknown_engine'", msg)
+        self.assertIn("Supported sources:", msg)
+        for expected in SUPPORTED_SOURCES:
+            self.assertIn(expected, msg)
+
+    def test_harvest_for_config_accepts_empty_and_case_insensitive_source(self):
+        from skillopt_sleep.harvest_sources import harvest_for_config
+
+        expected = [SessionDigest(session_id="claude-session", project="/repo/project")]
+        for s in ("", "claude", "CLAUDE", "Claude"):
+            cfg = load_config(transcript_source=s, invoked_project="/repo/project")
+            with mock.patch("skillopt_sleep.harvest_sources.harvest", return_value=expected):
+                self.assertEqual(harvest_for_config(cfg), expected)
+
     def test_harvest_codex_filters_project_and_cli_source(self):
         from skillopt_sleep.__main__ import _cfg_from_args
         from skillopt_sleep.harvest_sources import harvest_for_config
@@ -675,7 +896,10 @@ class TestHarvest(unittest.TestCase):
         report = SleepReport(
             night=1,
             project="/p",
-            edits=[EditRecord("skill", "add", "accepted rule")],
+            edits=[EditRecord(
+                "skill", "add", "accepted rule",
+                source_task_ids=["task-1"], source_session_ids=["session-1"],
+            )],
             rejected_edits=[EditRecord("skill", "add", "rejected rule")],
             skill_groups=[SkillGroupReport(
                 skill_name="research-skill",
@@ -690,6 +914,8 @@ class TestHarvest(unittest.TestCase):
 
         self.assertEqual(payload["n_accepted_edits"], 1)
         self.assertEqual(payload["n_rejected_edits"], 1)
+        self.assertEqual(payload["edits"][0]["source_task_ids"], ["task-1"])
+        self.assertEqual(payload["edits"][0]["source_session_ids"], ["session-1"])
         self.assertEqual(payload["rejected_edits"][0]["content"], "rejected rule")
         self.assertEqual(
             payload["skill_groups"][0]["skill_name"],
@@ -2068,6 +2294,33 @@ class TestFullCycleAndAdopt(unittest.TestCase):
                 run_sleep_cycle(cfg, seed_tasks=tasks)
 
 
+class TestGetBackend(unittest.TestCase):
+    """Validation and resolution tests for get_backend() and build_backend()."""
+
+    def test_mock_backend_default(self):
+        from skillopt_sleep.backend import MockBackend, get_backend
+        self.assertIsInstance(get_backend("mock"), MockBackend)
+        self.assertIsInstance(get_backend(""), MockBackend)
+        self.assertIsInstance(get_backend(None), MockBackend)
+        self.assertIsInstance(get_backend("  "), MockBackend)
+
+    def test_unknown_backend_raises_value_error(self):
+        from skillopt_sleep.backend import get_backend
+        with self.assertRaisesRegex(ValueError, "Unknown backend: 'unknown'"):
+            get_backend("unknown")
+        with self.assertRaisesRegex(ValueError, "Unknown backend: 'claud'"):
+            get_backend("claud")
+
+    def test_build_backend_rejects_unknown(self):
+        from skillopt_sleep.backend import build_backend
+        with self.assertRaisesRegex(ValueError, "Unknown backend: 'nonexistent'"):
+            build_backend(backend="nonexistent")
+        with self.assertRaisesRegex(ValueError, "Unknown backend: 'invalid_tgt'"):
+            build_backend(target_backend="invalid_tgt")
+        with self.assertRaisesRegex(ValueError, "Unknown backend: 'invalid_opt'"):
+            build_backend(optimizer_backend="invalid_opt")
+
+
 class TestCopilotBackend(unittest.TestCase):
     """Pure-logic tests for CopilotCliBackend — no `copilot` CLI required."""
 
@@ -2645,13 +2898,13 @@ class TestCursorBackend(unittest.TestCase):
 
 
 class TestClaudeCliBackendBare(unittest.TestCase):
-    """Issue #68: --bare must be conditional on ANTHROPIC_API_KEY."""
+    """Claude replays must fail closed when they cannot isolate user context."""
 
     def test_bare_included_when_api_key_set(self):
         """With ANTHROPIC_API_KEY, --bare should appear in the command."""
         from skillopt_sleep.backend import ClaudeCliBackend
         be = ClaudeCliBackend(claude_path="/usr/bin/false", timeout=5)
-        with unittest.mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-test"}):
+        with unittest.mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key"}):
             # We can't run the real CLI, but we can inspect cmd construction
             # by monkeypatching subprocess.run to capture the command.
             captured = {}
@@ -2666,24 +2919,57 @@ class TestClaudeCliBackendBare(unittest.TestCase):
                 be._call("test prompt")
             self.assertIn("--bare", captured["cmd"])
 
-    def test_bare_omitted_without_api_key(self):
-        """Without ANTHROPIC_API_KEY, --bare should NOT appear."""
+    def test_oauth_without_safe_mode_is_refused_before_replay(self):
+        """An unsupported CLI may be probed, but never run an unisolated replay."""
         from skillopt_sleep.backend import ClaudeCliBackend
+        from skillopt_sleep.staging import StagingError
         be = ClaudeCliBackend(claude_path="/usr/bin/false", timeout=5)
         env = os.environ.copy()
         env.pop("ANTHROPIC_API_KEY", None)
         with unittest.mock.patch.dict(os.environ, env, clear=True):
-            captured = {}
-            def fake_run(cmd, **kwargs):
-                captured["cmd"] = cmd
-                class FakeProc:
-                    stdout = "hello"
-                    stderr = ""
-                    returncode = 0
-                return FakeProc()
-            with unittest.mock.patch("subprocess.run", side_effect=fake_run):
-                be._call("test prompt")
-            self.assertNotIn("--bare", captured["cmd"])
+            with unittest.mock.patch("subprocess.run") as run:
+                run.return_value = mock.Mock(stdout="  --other  Option", returncode=0)
+                with self.assertRaisesRegex(StagingError, "user-level instructions and hooks"):
+                    be._call("test prompt")
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.args[0], [be.claude_path, "--help"])
+
+    def test_tool_aware_call_also_uses_bare_with_api_key(self):
+        """The tool-aware replay path must not reintroduce ambient hooks."""
+        from skillopt_sleep.backend import ClaudeCliBackend
+        from skillopt_sleep.types import TaskRecord
+        be = ClaudeCliBackend(claude_path="/usr/bin/false", timeout=5)
+        task = TaskRecord(id="t1", project="p", intent="test")
+        captured = {}
+
+        def fake_run(cmd, **kwargs):
+            captured["cmd"] = cmd
+            class FakeProc:
+                stdout = "hello"
+                stderr = ""
+                returncode = 0
+            return FakeProc()
+
+        with unittest.mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key"}):
+            with unittest.mock.patch("skillopt_sleep.backend.subprocess.run", side_effect=fake_run):
+                be.attempt_with_tools(task, skill="", memory="", tools=["search"])
+        self.assertIn("--bare", captured["cmd"])
+
+    def test_tool_aware_oauth_call_is_refused_without_safe_mode(self):
+        from skillopt_sleep.backend import ClaudeCliBackend
+        from skillopt_sleep.staging import StagingError
+        from skillopt_sleep.types import TaskRecord
+        be = ClaudeCliBackend(claude_path="/usr/bin/false", timeout=5)
+        task = TaskRecord(id="t1", project="p", intent="test")
+        env = os.environ.copy()
+        env.pop("ANTHROPIC_API_KEY", None)
+        with unittest.mock.patch.dict(os.environ, env, clear=True):
+            with unittest.mock.patch("skillopt_sleep.backend.subprocess.run") as run:
+                run.return_value = mock.Mock(stdout="  --other  Option", returncode=0)
+                with self.assertRaisesRegex(StagingError, "CLI advertising --safe-mode"):
+                    be.attempt_with_tools(task, skill="", memory="", tools=["search"])
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.args[0], [be.claude_path, "--help"])
 
     def test_cli_error_detected_and_logged(self):
         """Auth errors in CLI output should trigger a warning."""
@@ -2697,7 +2983,7 @@ class TestClaudeCliBackendBare(unittest.TestCase):
                 stderr = ""
                 returncode = 0
             return FakeProc()
-        with unittest.mock.patch.dict(os.environ, {}, clear=False):
+        with unittest.mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key"}):
             with unittest.mock.patch("subprocess.run", side_effect=fake_run):
                 result = be._call("test prompt")
         # The error string is returned as output (backwards-compat)
@@ -2713,7 +2999,8 @@ class TestClaudeCliBackendBare(unittest.TestCase):
             claude_path="/nonexistent/claude-binary",
             timeout=3,
         )
-        result = be._call("test prompt")
+        with unittest.mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key"}):
+            result = be._call("test prompt")
         self.assertEqual(result, "")
         self.assertIn("Claude CLI spawn failed", be.last_call_error)
 
@@ -2731,7 +3018,8 @@ class TestClaudeCliBackendBare(unittest.TestCase):
             reference="ref", reference_kind="exact",
             tags=[], split="train",
         )
-        resp, called = be.attempt_with_tools(task, "", "", tools=["search"])
+        with unittest.mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key"}):
+            resp, called = be.attempt_with_tools(task, "", "", tools=["search"])
         self.assertEqual(resp, "")
         self.assertIn("Claude CLI spawn failed", be.last_call_error)
 

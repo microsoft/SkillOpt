@@ -83,6 +83,7 @@ from skillopt.optimizer.update_modes import (
     short_item_summary,
 )
 from skillopt.utils import compute_score, skill_hash
+from skillopt.utils.scoring import _extract_metric
 
 # ── Skill-aware reflection: appendix flush ───────────────────────────────────
 
@@ -339,6 +340,10 @@ _SECRET_KEYS = {
     "api_key",
     "openai_api_key",
 }
+# Credentials are stored under names like azure_openai_api_key,
+# target_qwen_chat_api_key or openai_compatible_api_key; these are the same
+# suffixes scripts/train.py treats as credentials in --cfg-options.
+_SECRET_SUFFIXES = ("api_key", "api-key", "token", "secret", "password")
 
 
 def _redact_value(val: str) -> str:
@@ -350,8 +355,13 @@ def _redact_value(val: str) -> str:
 def _redact_cfg(cfg: dict) -> dict:
     redacted = dict(cfg)
     for key in list(redacted):
-        if key.lower() in _SECRET_KEYS and redacted.get(key):
-            redacted[key] = _redact_value(str(redacted[key]))
+        name = str(key).lower()
+        value = redacted[key]
+        if (name in _SECRET_KEYS or name.endswith(_SECRET_SUFFIXES)) and value:
+            redacted[key] = _redact_value(str(value))
+        elif isinstance(value, dict):
+            # A section that flattening keeps as-is, e.g. --cfg-options gateway.api_key=...
+            redacted[key] = _redact_cfg(value)
     return redacted
 
 def _load_history(out_root: str) -> list[dict]:
@@ -550,13 +560,20 @@ def _compute_task_type_buckets(results: list[dict], task_types: list[str]) -> di
     for task in task_types + ["overall"]:
         buckets[task] = {"total": 0, "hard": 0, "soft": 0.0}
     for r in results:
-        tt = r.get("task_type", "other")
+        if r is None:
+            tt = "other"
+        else:
+            tt = (
+                r.get("task_type", "other")
+                if isinstance(r, dict)
+                else getattr(r, "task_type", "other")
+            ) or "other"
         for key in [tt, "overall"]:
             if key not in buckets:
                 buckets[key] = {"total": 0, "hard": 0, "soft": 0.0}
             buckets[key]["total"] += 1
-            buckets[key]["hard"] += float(r.get("hard", 0))
-            buckets[key]["soft"] += float(r.get("soft", 0.0))
+            buckets[key]["hard"] += _extract_metric(r, "hard")
+            buckets[key]["soft"] += _extract_metric(r, "soft")
     return buckets
 
 
@@ -833,6 +850,7 @@ class ReflACTTrainer:
             base_url=cfg.get("minimax_base_url") or None,
             api_key=cfg.get("minimax_api_key") or None,
             temperature=cfg.get("minimax_temperature"),
+            timeout_seconds=cfg.get("minimax_timeout_seconds"),
             max_tokens=cfg.get("minimax_max_tokens"),
             enable_thinking=cfg.get("minimax_enable_thinking"),
         )
@@ -999,8 +1017,10 @@ class ReflACTTrainer:
                     best_skill = f.read()
             else:
                 best_skill = current_skill
-            current_score = float(runtime_state.get("current_score", -1.0) or -1.0)
-            best_score = float(runtime_state.get("best_score", current_score) or current_score)
+            raw_curr = runtime_state.get("current_score")
+            current_score = float(raw_curr if raw_curr is not None else -1.0)
+            raw_best = runtime_state.get("best_score")
+            best_score = float(raw_best if raw_best is not None else current_score)
             best_step = runtime_state.get("best_step", last_step)
             current_origin = str(
                 runtime_state.get("current_origin")
@@ -1125,6 +1145,17 @@ class ReflACTTrainer:
             + ("gated (selection-set validation)"
                if slow_gate_with_selection
                else "force-accept (unconditional)")
+        )
+        # Slow-update / meta-skill inputs: cap the comparison trajectories so the
+        # prompt fits the optimizer's context, and re-ask on an unparsable answer.
+        # Defaults (0, 0) keep the previous behaviour.
+        longitudinal_traj_char_budget = int(cfg.get("longitudinal_traj_char_budget", 0) or 0)
+        longitudinal_parse_retries = int(cfg.get("longitudinal_parse_retries", 0) or 0)
+        print(
+            "  [longitudinal] traj_char_budget="
+            + (str(longitudinal_traj_char_budget) if longitudinal_traj_char_budget > 0
+               else "off (full trajectories)")
+            + f"  parse_retries={longitudinal_parse_retries}"
         )
         if current_score < 0:
             print(f"\n{'='*60}")
@@ -1807,6 +1838,18 @@ class ReflACTTrainer:
                             current_skill = replace_slow_update_field(
                                 current_skill, slow_saved["slow_update_content"],
                             )
+                            # Resuming exactly at this boundary: take the
+                            # injected skill's measured score from
+                            # slow_result.json (no rollout). runtime_state.json
+                            # normally holds the same value, but it is written
+                            # after slow_result.json (an interruption in between
+                            # leaves it stale), and a history-only resume only
+                            # has the pre-injection score.
+                            if (
+                                global_step == resume_from - 1
+                                and slow_saved.get("current_score") is not None
+                            ):
+                                current_score = float(slow_saved["current_score"])
                 elif epoch == 1:
                     # Epoch 1: inject empty placeholder
                     os.makedirs(slow_dir, exist_ok=True)
@@ -1926,6 +1969,8 @@ class ReflACTTrainer:
                         prev_rollout_dir=prev_rollout_dir,
                         curr_rollout_dir=curr_rollout_dir,
                         comparison_pairs=comparison_pairs,
+                        traj_char_budget=longitudinal_traj_char_budget,
+                        parse_retries=longitudinal_parse_retries,
                     )
                     slow_time = round(time.time() - t_slow, 1)
 
@@ -2047,10 +2092,56 @@ class ReflACTTrainer:
                             current_skill = replace_slow_update_field(
                                 current_skill, slow_content,
                             )
-                            # Update caches so downstream steps use the
-                            # slow-update-injected skill for hashing.
+                            # The injection is not gated, but later step gates
+                            # compare against current_score, so measure the
+                            # injected skill once on the selection set (or
+                            # reuse a real cache entry) instead of keeping the
+                            # pre-injection score. best_* stay untouched; the
+                            # final-skill validation after training handles
+                            # promotion.
                             slow_candidate_hash = skill_hash(current_skill)
-                            sel_cache[slow_candidate_hash] = (current_score, 0.0)
+                            if slow_candidate_hash in sel_cache:
+                                slow_sel_hard, slow_sel_soft = sel_cache[
+                                    slow_candidate_hash
+                                ]
+                                print(
+                                    f"    [slow update] selection cache hit: "
+                                    f"hard={slow_sel_hard:.4f}"
+                                )
+                            else:
+                                sel_env, sel_n = _build_eval_env(
+                                    split="valid_seen",
+                                    env_num=cfg["sel_env_num"],
+                                    seed=seed,
+                                )
+                                print(
+                                    f"    [slow update] re-measuring injected "
+                                    f"skill, selection items={sel_n}"
+                                )
+                                slow_eval_dir = os.path.join(
+                                    slow_dir, "selection_eval_injected",
+                                )
+                                slow_eval_results = adapter.rollout(
+                                    sel_env, current_skill, slow_eval_dir,
+                                )
+                                slow_sel_hard, slow_sel_soft = compute_score(
+                                    slow_eval_results
+                                )
+                                sel_cache[slow_candidate_hash] = (
+                                    slow_sel_hard, slow_sel_soft,
+                                )
+                            prev_current = current_score
+                            current_score = select_gate_score(
+                                slow_sel_hard, slow_sel_soft,
+                                gate_metric, gate_mixed_weight,
+                                skill_content=current_skill,
+                                use_semantic_density=use_semantic_density,
+                                semantic_density_weight=semantic_density_weight,
+                                leading_words=leading_words,
+                            )
+                            slow_result["selection_hard"] = slow_sel_hard
+                            slow_result["selection_soft"] = slow_sel_soft
+                            slow_result["current_score"] = current_score
 
                             slow_result["action"] = "force_accept"
                             current_origin = f"slow_update_epoch_{epoch:02d}"
@@ -2059,7 +2150,8 @@ class ReflACTTrainer:
                                 f"    [slow update] force-injected into "
                                 f"current only "
                                 f"({len(slow_content)} chars), "
-                                f"{slow_time}s"
+                                f"{slow_time}s; current score "
+                                f"{prev_current:.4f} -> {current_score:.4f}"
                             )
                     else:
                         slow_result = slow_result or {}
@@ -2176,6 +2268,8 @@ class ReflACTTrainer:
                         curr_skill=epoch_last_step_skill,
                         comparison_pairs=epoch_comparison_pairs or [],
                         prev_meta_skill_content=prev_meta_skill,
+                        traj_char_budget=longitudinal_traj_char_budget,
+                        parse_retries=longitudinal_parse_retries,
                     )
                     meta_skill_time = round(time.time() - t_meta_skill, 1)
 
@@ -2228,10 +2322,14 @@ class ReflACTTrainer:
             # When final == best, reuse the existing val score (no rollout).
             try:
                 if skill_hash(current_skill) == skill_hash(best_skill):
-                    final_selection_hard, final_selection_soft = best_score, None
+                    # Reuse the cached (hard, soft) selection scores; best_score is
+                    # the gate-metric score. Fall back to it only when uncached.
+                    final_selection_hard, final_selection_soft = sel_cache.get(
+                        skill_hash(best_skill), (best_score, None),
+                    )
                     print(
                         "\n  [final skill == best skill] "
-                        f"final_selection_hard={best_score:.4f} (reused)"
+                        f"final_selection_hard={final_selection_hard:.4f} (reused)"
                     )
                 else:
                     fval_env, fval_n = _build_eval_env(
@@ -2242,6 +2340,7 @@ class ReflACTTrainer:
                     fval_dir = os.path.join(out_root, "final_selection_eval")
                     fval_results = adapter.rollout(fval_env, current_skill, fval_dir)
                     final_selection_hard, final_selection_soft = compute_score(fval_results)
+                    sel_cache[skill_hash(current_skill)] = (final_selection_hard, final_selection_soft)
                     final_gate_score = select_gate_score(
                         final_selection_hard, final_selection_soft,
                         gate_metric, gate_mixed_weight,
@@ -2460,7 +2559,9 @@ class ReflACTTrainer:
             "baseline_selection_hard": sel_cache.get(
                 skill_hash(skill_init), (None, None),
             )[0],
-            "best_selection_hard": best_score,
+            "best_selection_hard": sel_cache.get(
+                skill_hash(best_skill), (best_score, None),
+            )[0],
             "final_selection_hard": final_selection_hard,
             "final_selection_soft": final_selection_soft,
             "best_step": best_step,
