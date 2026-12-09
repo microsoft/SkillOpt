@@ -471,7 +471,11 @@ def run_success_analyst_minibatch(
             f"## {payload_label(mode, title=True)} Budget\n"
             f"Produce at most L={edit_budget} {payload_label(mode)}.\n\n"
         )
-    ctx = step_buffer_context or trajectory_memory_context or ""
+    # Same context as the failure analyst: the step buffer first, then the
+    # trajectory memory, so the two analysts see the same epoch history.
+    ctx = step_buffer_context or ""
+    if trajectory_memory_context:
+        ctx = f"{ctx}\n{trajectory_memory_context}" if ctx else trajectory_memory_context
     if ctx.strip():
         user += f"## Previous Steps in This Epoch\n{ctx}\n\n"
     optimizer_ctx = format_meta_skill_context(meta_skill_context)
