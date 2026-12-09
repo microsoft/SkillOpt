@@ -176,6 +176,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   `null`. Such arguments raised an AttributeError in the tool loop, which ended
   the attempt and reported `agent-error` as the failure reason. They are now
   treated like unparsable arguments (thanks @Shizoqua).
+- SpreadsheetBench code extraction picks the Python block when a shell block
+  comes first. `extract_code` returned the first fenced block in the reply, so a
+  shell example such as `pip install openpyxl` shown before the script was run as
+  Python and failed with a SyntaxError. A block labelled `python`, `py` or with no
+  label is now preferred, and the old behaviour is kept when there is none (thanks @Shizoqua).
 - `scripts/train.py` accepts `--slow_update_gate_with_selection`. The config key
   `optimizer.slow_update_gate_with_selection` exists, but the flag was never
   added, so `--slow_update_gate_with_selection true` failed with an

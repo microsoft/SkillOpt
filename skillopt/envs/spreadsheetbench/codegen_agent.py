@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import signal
 import time
 
@@ -123,10 +124,18 @@ def _preview_workbook(path: str, max_rows: int = 5, max_cols: int = 20) -> str:
 
 # ── Code extraction (same as official prompt.py) ────────────────────────────
 
+_PYTHON_FENCE_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
+
+
 def extract_code(text: str) -> str:
     """Extract the first ```python``` fenced code block from LLM output."""
     if "```" not in text:
         return text.strip()
+    # Prefer a block labelled as Python (or unlabelled). A shell example shown
+    # before the script must not be run as Python.
+    for lang, body in _PYTHON_FENCE_RE.findall(text):
+        if lang.strip().lower() in {"python", "py", ""}:
+            return body.strip()
     start = text.find("```")
     nl = text.find("\n", start)
     end = text.find("```", nl + 1)
