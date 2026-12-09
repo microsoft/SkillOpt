@@ -190,9 +190,13 @@ def extract_json(text: str | None) -> dict | None:
     m = re.search(r"```json\s*(.*?)```", text, re.DOTALL)
     if m:
         try:
-            return json.loads(m.group(1))
+            parsed = json.loads(m.group(1))
         except json.JSONDecodeError:
             pass
+        else:
+            # The return type is one JSON object. A fenced array or string is
+            # not one, and must not be returned or searched for an object inside.
+            return parsed if isinstance(parsed, dict) else None
     m = re.search(r"\{.*\}", text, re.DOTALL)
     if m:
         try:
