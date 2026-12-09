@@ -79,6 +79,58 @@ def load_config(path: str) -> dict:
         return yaml.safe_load(f)
 
 
+# Files the trainer writes at the top of a run folder (outputs/skillopt_.../).
+_RUN_FILES = ("config.json", "history.json", "summary.json")
+
+
+def _is_run_dir(path: Path) -> bool:
+    return any((path / name).is_file() for name in _RUN_FILES)
+
+
+def _child_dirs(path: Path) -> list[Path]:
+    """Subfolders of *path* that stay under PROJECT_ROOT."""
+    dirs = []
+    for child in sorted(path.iterdir()):
+        try:
+            child = _ensure_under_project(child)
+        except (ValueError, RuntimeError):  # outside the project, or a symlink loop
+            continue
+        if child.is_dir():
+            dirs.append(child)
+    return dirs
+
+
+def _read_run_json(run_dir: Path, name: str, kind: type):
+    """``run_dir/name`` parsed as *kind*, else an empty one."""
+    try:
+        # No encoding=: the trainer writes these files with the locale's default.
+        with open(_ensure_under_project(run_dir / name), errors="replace") as f:
+            data = json.load(f)
+    except (OSError, ValueError, RuntimeError):  # RuntimeError: symlink loop
+        return kind()
+    return data if isinstance(data, kind) else kind()
+
+
+def _run_row(run_dir: Path, name: str) -> list:
+    """[name, benchmark, best selection score, steps] for one run folder."""
+    config = _read_run_json(run_dir, "config.json", dict)
+    summary = _read_run_json(run_dir, "summary.json", dict)
+    history = [h for h in _read_run_json(run_dir, "history.json", list) if isinstance(h, dict)]
+    done = summary.get("total_steps")
+    if isinstance(done, int) and len(history) > done:
+        summary = {}  # left over from before a resume; history is newer
+    score = summary.get("best_selection_hard")
+    if score is None:  # still running: history holds the best gate score so far
+        score = max((h["best_score"] for h in history if isinstance(h.get("best_score"), (int, float))), default=None)
+    steps = summary.get("total_steps", len(history) or None)
+    return [
+        name,
+        config.get("env") or "—",
+        f"{score:.4f}" if isinstance(score, (int, float)) else "—",
+        "—" if steps is None else str(steps),
+    ]
+
+
 def scan_outputs(out_dir: str) -> list:
     """Digest experiment results strictly under PROJECT_ROOT.
 
@@ -86,56 +138,26 @@ def scan_outputs(out_dir: str) -> list:
     rejected (empty result) at the point data is read, so a traversal arg
     can never read files outside the project.
     """
-    rows = []
     if not out_dir:
-        return rows
+        return []
     try:
         base = _resolve_project_path(out_dir)
     except ValueError:
-        return rows
+        return []
     if not base.exists() or not base.is_dir():
-        return rows
-    for bench_dir in sorted(base.iterdir()):
-        try:
-            bench_dir = _ensure_under_project(bench_dir)
-        except ValueError:
-            continue
-        if not bench_dir.is_dir():
-            continue
-        for run_dir in sorted(bench_dir.iterdir()):
-            try:
-                run_dir = _ensure_under_project(run_dir)
-            except ValueError:
-                continue
-            if not run_dir.is_dir():
-                continue
-            cfg_file = run_dir / "config.yaml"
-            score = "—"
-            steps = "—"
-            if cfg_file.exists():
-                try:
-                    cfg_file = _ensure_under_project(cfg_file)
-                    c = yaml.safe_load(cfg_file.read_text())
-                    steps = str(c.get("train", {}).get("num_steps", "—"))
-                except Exception:
-                    pass
-            # Try to find best score from logs
-            for log_f in run_dir.glob("**/*.jsonl"):
-                try:
-                    log_f = _ensure_under_project(log_f)
-                    with open(log_f) as f:
-                        for line in f:
-                            d = json.loads(line)
-                            if "score" in d:
-                                score = f"{d['score']:.4f}"
-                except Exception:
-                    pass
-            rows.append([
-                run_dir.name,
-                bench_dir.name,
-                score,
-                steps,
-            ])
+        return []
+    if _is_run_dir(base):
+        return [_run_row(base, base.name)]
+    rows = []
+    for child in _child_dirs(base):
+        if _is_run_dir(child):
+            rows.append(_run_row(child, child.name))
+        else:  # a folder grouping runs one level down (outputs/<group>/<run>/)
+            rows.extend(
+                _run_row(run, f"{child.name}/{run.name}")
+                for run in _child_dirs(child)
+                if _is_run_dir(run)
+            )
     return rows
 
 
