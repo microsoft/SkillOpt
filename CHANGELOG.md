@@ -164,6 +164,13 @@ All notable changes to SkillOpt are documented here. This project adheres to
   `extract_code` return the whole reply, so the fence line and any prose before
   it were run as Python and the attempt failed with a SyntaxError. The code
   after the opening fence is now returned (thanks @Shizoqua).
+- The SpreadsheetBench ReAct auto-verify finds the output workbook named by
+  `solution.py`. A relative `OUTPUT_PATH` was checked against the process
+  working directory instead of the work directory where the script runs, and
+  a trailing comment on the line (`OUTPUT_PATH = "out.xlsx"  # ...`) became part
+  of the path. Either case reported "Output file not found" for a correct
+  solution, which could make the model rewrite a working script. Both are now
+  handled (thanks @Shizoqua).
 - `scripts/train.py` accepts `--slow_update_gate_with_selection`. The config key
   `optimizer.slow_update_gate_with_selection` exists, but the flag was never
   added, so `--slow_update_gate_with_selection true` failed with an
