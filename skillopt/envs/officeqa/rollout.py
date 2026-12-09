@@ -717,7 +717,14 @@ def process_one(
                 if getattr(message, "tool_calls", None):
                     for tool_call in message.tool_calls:
                         tool_name = tool_call.function.name
-                        arguments = json.loads(tool_call.function.arguments) if tool_call.function.arguments else {}
+                        try:
+                            arguments = json.loads(tool_call.function.arguments) if tool_call.function.arguments else {}
+                        except json.JSONDecodeError:
+                            arguments = {}
+                        # Valid JSON that is not an object has no fields to read;
+                        # treat it like unparsable arguments so the loop continues.
+                        if not isinstance(arguments, dict):
+                            arguments = {}
                         cmd, obs = run_tool(tool_name, arguments, allowed_roots=docs_roots, allowed_files=allowed_files)
                         conversation.append({"type": "tool_call", "cmd": cmd, "obs": obs})
                         messages.append({
