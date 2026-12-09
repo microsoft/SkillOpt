@@ -139,8 +139,12 @@ def extract_code(text: str) -> str:
     start = text.find("```")
     nl = text.find("\n", start)
     end = text.find("```", nl + 1)
-    if nl == -1 or end == -1:
+    if nl == -1:
         return text.strip()
+    if end == -1:
+        # An opening fence with no closing one, such as a reply cut off at the
+        # token limit: the code is what follows the fence line.
+        return text[nl + 1 :].strip()
     return text[nl + 1 : end].strip()
 
 
