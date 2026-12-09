@@ -159,6 +159,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   `−5.2` with U+2212, which normalized differently from the gold `-5.2`, so a
   correct answer scored 0 on EM and F1. U+2212 is now normalized to `-` before
   the comparison, and different signs still do not match (thanks @Shizoqua).
+- SpreadsheetBench code extraction handles a reply whose code fence is never
+  closed. A reply cut off at the token limit after a ```python line made
+  `extract_code` return the whole reply, so the fence line and any prose before
+  it were run as Python and the attempt failed with a SyntaxError. The code
+  after the opening fence is now returned (thanks @Shizoqua).
 - `scripts/train.py` accepts `--slow_update_gate_with_selection`. The config key
   `optimizer.slow_update_gate_with_selection` exists, but the flag was never
   added, so `--slow_update_gate_with_selection true` failed with an
