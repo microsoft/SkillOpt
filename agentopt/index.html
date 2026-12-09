@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentOpt · Optimizing every part of an agent system</title>
+<meta name="description" content="AgentOpt is a series of open-source projects from Microsoft Research. Each one turns a hand-designed part of an agent system into something that can be learned or left to the model: skills, training environments, evaluators and harnesses.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="AgentOpt · Optimizing every part of an agent system">
+<meta property="og:description" content="SkillLens · SkillOpt · Resource2Skill · EnvOpt · EvalOpt · Freehand. Open-source projects from Microsoft Research on skills, training environments, evaluators and harnesses for agents.">
+<meta name="twitter:card" content="summary">
+<meta property="og:url" content="https://microsoft.github.io/SkillOpt/agentopt/">
+<link rel="canonical" href="https://microsoft.github.io/SkillOpt/agentopt/">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Ccircle cx='5' cy='5' r='4' fill='%230284c7'/%3E%3Ccircle cx='15' cy='5' r='4' fill='%237c3aed'/%3E%3Ccircle cx='25' cy='5' r='4' fill='%23db2777'/%3E%3Ccircle cx='5' cy='15' r='4' fill='%232563eb'/%3E%3Ccircle cx='15' cy='15' r='4' fill='%231e9f74'/%3E%3Ccircle cx='25' cy='15' r='4' fill='%23f2641f'/%3E%3C/svg%3E">
+<style>
+:root{--ink:#0f172a;--body:#334155;--muted:#64748b;--line:#e2e8f0;--soft:#f8fafc;--max:1120px}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+body{margin:0;font:16px/1.6 Inter,"Segoe UI Variable","Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif;font-feature-settings:"cv11","ss01";color:var(--body);background:#fff}
+a{color:inherit}
+.wrap{max-width:var(--max);margin:0 auto;padding:0 24px}
+/* top bar */
+.top{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.9);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-bottom:1px solid transparent;transition:border-color .2s}
+.top.scrolled{border-bottom-color:var(--line)}
+.top .wrap{display:flex;align-items:center;gap:20px;height:64px}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);font-weight:750;font-size:18px;letter-spacing:-.01em}
+.dots{display:inline-grid;grid-template-columns:repeat(3,7px);gap:3px}
+.dots i{width:7px;height:7px;border-radius:50%;display:block}
+.nav{margin-left:auto;display:flex;gap:22px;font-size:14.5px;font-weight:550}
+.nav a{text-decoration:none;color:#475569}
+.nav a:hover{color:var(--ink)}
+.ms{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;color:#5e5e5e;text-decoration:none;padding-left:20px;border-left:1px solid var(--line)}
+@media (max-width:760px){.nav{display:none}.eyebrow{font-size:11.5px;letter-spacing:.06em}.part h3{white-space:normal}.ms{margin-left:auto;border-left:0;padding-left:0}}
+/* hero */
+.hero{padding:84px 0 76px;text-align:center}
+.eyebrow{white-space:nowrap;display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+h1{text-wrap:balance;margin:18px auto 0;font-size:clamp(40px,6.4vw,72px);line-height:1.04;letter-spacing:-.035em;color:var(--ink);font-weight:800;max-width:900px}
+h1 .grad{background:linear-gradient(90deg in oklch,#2563eb,#7c3aed 45%,#db2777 75%,#f2641f);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lede{text-wrap:pretty;max-width:700px;margin:22px auto 0;font-size:clamp(17px,2vw,19.5px);color:var(--body)}
+.chips{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:30px}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border:1px solid var(--line);border-radius:999px;background:#fff;text-decoration:none;font-weight:650;font-size:14.5px;color:var(--ink);transition:border-color .15s,transform .15s}
+.chip:hover{border-color:var(--c);transform:translateY(-1px)}
+.chip i{width:9px;height:9px;border-radius:50%;background:var(--c)}
+/* sections */
+section{padding:72px 0}
+section.alt{background:var(--soft);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+h2{text-wrap:balance;margin:0;font-size:clamp(28px,3.4vw,38px);letter-spacing:-.02em;color:var(--ink);line-height:1.15}
+.sub{text-wrap:pretty;margin:12px 0 0;max-width:680px;color:var(--muted);font-size:17px}
+/* map */
+.map{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px;align-items:stretch;margin-top:36px}
+.part{position:relative;overflow:hidden;background:#fff;border:1px solid #dbe2ea;border-radius:16px;padding:24px 22px 20px;display:flex;flex-direction:column;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.part:before{content:"";position:absolute;left:0;right:0;top:0;height:4px;background:var(--pc)}
+.part .k{font-size:12.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--pc)}
+.part h3{line-height:1.25;margin:6px 0 0;font-size:19px;white-space:nowrap;color:var(--ink);letter-spacing:-.01em}
+.part p{text-wrap:pretty;margin:8px 0 16px;font-size:15px;color:var(--body)}
+.part .who{margin-top:auto;display:flex;flex-wrap:wrap;gap:6px}
+.tag{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:13px;font-weight:650;text-decoration:none;color:var(--c);background:color-mix(in srgb,var(--c) 9%,#fff);border:1px solid color-mix(in srgb,var(--c) 28%,#fff)}
+.tag:hover{background:color-mix(in srgb,var(--c) 15%,#fff)}
+@media (max-width:960px){.map{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:560px){.map{grid-template-columns:minmax(0,1fr)}}
+/* projects timeline */
+.list{margin-top:40px;position:relative}
+.list:before{content:"";position:absolute;left:111px;top:31px;bottom:60px;width:2px;background:#d5dbe4}
+.proj{display:grid;grid-template-columns:96px 44px minmax(0,1fr);gap:0;align-items:start;margin-bottom:22px}
+.when{padding-top:22px;line-height:20px;text-align:right;padding-right:16px;font-size:13.5px;font-weight:650;color:var(--muted);white-space:nowrap}
+.pin{position:relative;height:100%}
+.pin b{position:absolute;left:9px;top:25px;width:14px;height:14px;border-radius:50%;background:var(--c);box-shadow:0 0 0 4px #fff,0 0 0 5px color-mix(in srgb,var(--c) 35%,#fff)}
+.card{background:#fff;border:1px solid var(--line);border-radius:18px;padding:20px 24px 22px;display:block;transition:border-color .15s,box-shadow .15s}
+.card:hover{border-color:color-mix(in srgb,var(--c) 40%,#fff);box-shadow:0 10px 30px rgba(15,23,42,.06)}
+.mark{width:52px;height:52px;border-radius:14px;background:var(--c);color:#fff;display:grid;place-items:center;font-weight:800;font-size:17px;letter-spacing:-.02em}
+.head{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px;line-height:28px}
+.head h3{margin:0;font-size:22px;color:var(--ink);letter-spacing:-.01em}
+.area{font-size:12.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--c)}
+.title{margin:2px 0 0;font-size:14.5px;color:var(--muted)}
+.what{margin:10px 0 0;font-size:15.5px;max-width:72ch;text-wrap:pretty}
+.result{margin:12px 0 0;padding:10px 14px;border-left:3px solid var(--c);border-radius:0 10px 10px 0;background:color-mix(in srgb,var(--c) 6%,#fff);font-size:15px;color:var(--ink);max-width:72ch;text-wrap:pretty}
+.result b{color:color-mix(in srgb,var(--c) 72%,#000)}
+.links{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.btn{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 13px;border-radius:9px;border:1px solid var(--line);font-size:14px;font-weight:650;text-decoration:none;color:var(--ink);background:#fff}
+.btn:hover{border-color:var(--ink)}
+.btn.primary{background:var(--ink);border-color:var(--ink);color:#fff}
+.btn.primary:hover{background:#1e293b}
+.btn svg{width:15px;height:15px}
+.venue{font-size:12.5px;font-weight:700;padding:2px 9px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #fde68a}
+.stars{font-variant-numeric:tabular-nums;color:var(--muted);font-weight:600}
+@media (max-width:640px){
+  .list:before{left:7px;top:6px;bottom:40px}
+  .proj{grid-template-columns:16px minmax(0,1fr)}
+  .when{grid-column:2;text-align:left;padding:0 0 6px;order:-1}
+  .pin{grid-row:1 / span 2;grid-column:1}
+  .pin b{left:1px;top:4px}
+  .card{grid-column:2;padding:18px}
+}
+/* idea */
+.idea{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:32px}
+.idea div{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px}
+.idea h3{margin:0;font-size:17px;color:var(--ink)}
+.idea p{margin:8px 0 0;font-size:15px}
+@media (max-width:860px){.idea{grid-template-columns:minmax(0,1fr)}}
+/* cite */
+details{margin-top:12px;border:1px solid var(--line);border-radius:12px;background:#fff}
+summary{cursor:pointer;padding:12px 16px;font-weight:650;color:var(--ink);list-style:none;display:flex;align-items:center;gap:10px}
+summary::-webkit-details-marker{display:none}
+summary:before{content:"";width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(-45deg);transition:transform .15s}
+details[open] summary:before{transform:rotate(45deg)}
+pre{margin:0;padding:14px 16px;border-top:1px solid var(--line);background:var(--soft);overflow:auto;font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#1e293b;border-radius:0 0 12px 12px}
+footer{padding:36px 0 48px;color:var(--muted);font-size:14px;border-top:1px solid var(--line)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;justify-content:space-between}
+footer a{color:var(--muted)}
+</style>
+</head>
+<body>
+
+<header class="top" id="top">
+  <div class="wrap">
+    <a class="brand" href="#"><span class="dots" aria-hidden="true"><i style="background:#0284c7"></i><i style="background:#7c3aed"></i><i style="background:#db2777"></i><i style="background:#2563eb"></i><i style="background:#1e9f74"></i><i style="background:#f2641f"></i></span>AgentOpt</a>
+    <nav class="nav" aria-label="Sections">
+      <a href="#map">The series</a>
+      <a href="#projects">Projects</a>
+      <a href="#idea">Approach</a>
+      <a href="#cite">Cite</a>
+    </nav>
+    <a class="ms" href="https://www.microsoft.com/en-us/research/" target="_blank" rel="noopener" aria-label="Microsoft Research">
+      <svg width="18" height="18" viewBox="0 0 23 23" aria-hidden="true"><path fill="#f25022" d="M1 1h10v10H1z"/><path fill="#7fba00" d="M12 1h10v10H12z"/><path fill="#00a4ef" d="M1 12h10v10H1z"/><path fill="#ffb900" d="M12 12h10v10H12z"/></svg>
+      Microsoft Research
+    </a>
+  </div>
+</header>
+
+<main>
+<div class="hero">
+  <div class="wrap">
+    <span class="eyebrow">Open-source research series · 6 projects</span>
+    <h1>Optimize every part of an <span class="grad">agent system</span></h1>
+    <p class="lede">An agent is more than its model. It relies on skills, learns in training environments, is judged by an evaluator, and runs inside a harness. Most of these parts are still designed by hand. Each AgentOpt project takes one of them and makes it something that can be learned, or left to the model.</p>
+    <div class="chips" id="chips"></div>
+  </div>
+</div>
+
+<section class="alt" id="map">
+  <div class="wrap">
+    <h2>Four parts of an agent system</h2>
+    <p class="sub">Each project covers one of them. Together they cover what is built around a model to make it a working agent.</p>
+    <div class="map">
+      <div class="part" style="--pc:#7c3aed"><span class="k">Skills</span><h3>What it knows</h3><p>Reusable procedures the agent reads at run time: how to study them, how to train them, and how to build them from human resources.</p><div class="who" data-part="Skills"></div></div>
+      <div class="part" style="--pc:#2563eb"><span class="k">Training environments</span><h3>Where it learns</h3><p>Tasks, tools and verifiers for reinforcement learning, built to match what the policy still gets wrong.</p><div class="who" data-part="Training environments"></div></div>
+      <div class="part" style="--pc:#1e9f74"><span class="k">Evaluators</span><h3>How it is judged</h3><p>The judge behind selection, self-refinement and rewards, aligned with human preferences on open&#8209;ended tasks.</p><div class="who" data-part="Evaluators"></div></div>
+      <div class="part" style="--pc:#f2641f"><span class="k">Harnesses</span><h3>What it runs inside</h3><p>The runtime around the model: prompts, tools, timeouts and memory, and how many of these decisions to leave to the model.</p><div class="who" data-part="Harnesses"></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="projects">
+  <div class="wrap">
+    <h2>Projects</h2>
+    <p class="sub">Listed by release date. Every project has a paper, open-source code and a project page.</p>
+    <div class="list" id="list"></div>
+  </div>
+</section>
+
+<section class="alt" id="idea">
+  <div class="wrap">
+    <h2>A shared approach</h2>
+    <p class="sub">The projects differ in what they optimize, but they follow the same rules.</p>
+    <div class="idea">
+      <div><h3>Optimize the system, not only the weights</h3><p>Skills, environments, evaluators and harnesses are improved directly. Several projects leave the model frozen and change only what surrounds it.</p></div>
+      <div><h3>Keep a change only if the evidence holds</h3><p>Proposed changes are measured on held-out data or against human judgments, and kept only when they help.</p></div>
+      <div><h3>Measure against strong baselines</h3><p>Results are compared with hand-designed parts and leading methods, across several models, benchmarks and harnesses.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="cite">
+  <div class="wrap">
+    <h2>Cite</h2>
+    <p class="sub">If you use a project, please cite its paper.</p>
+    <div id="bib"></div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>AgentOpt · Microsoft Research</span>
+    <span><a href="https://go.microsoft.com/fwlink/?LinkId=521839">Privacy</a> · <a href="https://go.microsoft.com/fwlink/?LinkID=206977">Terms of use</a> · <a href="https://www.microsoft.com/trademarks">Trademarks</a> · © Microsoft 2026</span>
+  </div>
+</footer>
+
+<script>
+var GH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.1c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-6 0-1.2.5-2.3 1.3-3.1-.2-.4-.6-1.6 0-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.2.8.8 1.3 1.9 1.3 3.1 0 4.6-2.8 5.6-5.5 5.9.5.4.9 1.1.9 2.3v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"/></svg>';
+var AX = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#b31b1b" d="M4 3h7l9 18h-7z" opacity=".9"/><path fill="#b31b1b" d="M20 3h-5l-4 8 2.5 5z" opacity=".55"/></svg>';
+var P = [
+  { name:'SkillLens', mark:'SL', color:'#0284c7', part:'Skills', when:'May 2026', repo:'microsoft/SkillLens',
+    paper:'From Raw Experience to Skill Consumption: A Systematic Study of Model-Generated Agent Skills',
+    what:'Studies model-generated skills across their whole life cycle, from the experience they are drawn from to how they are extracted and how other models use them.',
+    result:'Across <b>five agent task domains</b>, model-generated skills help on average but can also hurt; a meta&#8209;skill built from the findings <b>consistently improves skill quality</b> across domains and substantially reduces negative transfer.',
+    page:'https://microsoft.github.io/SkillLens/', arxiv:'https://arxiv.org/abs/2605.23899' },
+  { name:'SkillOpt', mark:'SO', color:'#7c3aed', part:'Skills', when:'May 2026', repo:'microsoft/SkillOpt',
+    paper:'SkillOpt: Executive Strategy for Self-Evolving Agent Skills', venue:'NeurIPS 2026 Spotlight',
+    what:'Trains a skill document for a frozen agent the way an optimizer trains weights: bounded edits, a learning-rate budget, and a change is kept only if it improves a held-out score.',
+    result:'Best or tied on <b>all 52</b> model, benchmark and harness settings; on GPT-5.5, <b>+23.5 points</b> in direct chat and <b>+24.8 points</b> inside Codex.',
+    page:'https://microsoft.github.io/SkillOpt/', arxiv:'https://arxiv.org/abs/2605.23904' },
+  { name:'Resource2Skill', mark:'R2', color:'#db2777', part:'Skills', when:'Jun 2026', repo:'microsoft/Resource2Skill',
+    paper:'Resource2Skill: Distilling Executable Agent Skills from Human-Created Multimodal Resources',
+    what:'Turns tutorial videos, code, articles and reference artifacts into an executable skill wiki that agents browse and compose to build web pages, decks, spreadsheets, 3D scenes and music.',
+    result:'Across seven authoring domains, <b>+11.9 points</b> over agents without skills, and ahead of strong harness baselines in <b>26 of 28</b> settings.',
+    page:'https://microsoft.github.io/Resource2Skill/', arxiv:'https://arxiv.org/abs/2606.29538' },
+  { name:'EnvOpt', mark:'EN', color:'#2563eb', part:'Training environments', when:'Nov 2026', repo:'microsoft/EnvOpt',
+    paper:'EnvOpt: Closed-Loop Environment Optimization for Agent Post-Training',
+    what:'A data agent maps what the policy still gets wrong, builds tool-use environments that target it, trains the policy with online RL, and repeats.',
+    result:'On Qwen3-4B, <b>+16.2 points</b> on average across τ²-Bench, BFCL-v4 and AppWorld; the trained 4B model beats the untrained 8B and 30B-A3B models.',
+    page:'https://microsoft.github.io/EnvOpt/', arxiv:'https://arxiv.org/abs/2611.41901' },
+  { name:'EvalOpt', mark:'EV', color:'#1e9f74', part:'Evaluators', when:'Dec 2026', repo:'microsoft/EvalOpt',
+    paper:'EvalOpt: Evolving Evaluators for Open-Ended Tasks with Human Feedback',
+    what:'Learns an evaluation procedure from pairwise human preferences, with model weights frozen: what evidence to check and how to score it.',
+    result:'Across 19 domains, agreement with held-out human judgments rises from <b>61.5% to 69.6%</b>, ahead of GEPA, SkillOpt and Meta-Harness.',
+    page:'https://microsoft.github.io/EvalOpt/', arxiv:'https://arxiv.org/abs/2612.02431' },
+  { name:'Freehand', mark:'FH', color:'#f2641f', part:'Harnesses', when:'Dec 2026', repo:'microsoft/FreeHand',
+    paper:'Freehand: The Bitter Lesson Comes to Agent Harnesses',
+    what:'Gives a frontier model one bash tool, a prompt of about 200 words, a context it edits itself and a meter for context, cost and time, and leaves every other decision to the model.',
+    result:'Beats Codex, Claude Code and Gemini CLI in all 11 settings, <b>+5.1 points at 49% lower cost</b>, and is also ahead of OpenCode, Pi and DeepSeek Harness.',
+    page:'https://microsoft.github.io/FreeHand/', arxiv:'https://arxiv.org/abs/2612.02442' }
+];
+var BIB = {
+'SkillLens':'@article{huang2026skilllens,\n  title   = {From Raw Experience to Skill Consumption: A Systematic Study of Model-Generated Agent Skills},\n  author  = {Zisu Huang and Jingwen Xu and Yifan Yang and Ziyang Gong and Qihao Yang and Muzhao Tian and Xiaohua Wang and Changze Lv and Xuemei Gao and Qi Dai and Bei Liu and Kai Qiu and Xue Yang and Dongdong Chen and Xiaoqing Zheng and Chong Luo},\n  journal = {arXiv preprint arXiv:2605.23899},\n  year    = {2026}\n}',
+'SkillOpt':'@article{yang2026skillopt,\n  title   = {SkillOpt: Executive Strategy for Self-Evolving Agent Skills},\n  author  = {Yang, Yifan and Gong, Ziyang and Huang, Weiquan and Yang, Qihao and Zhou, Ziwei and Huang, Zisu and Li, Yan and Gao, Xuemei and Dai, Qi and Liu, Bei and others},\n  journal = {arXiv preprint arXiv:2605.23904},\n  year    = {2026}\n}',
+'Resource2Skill':'@misc{fan2026resource2skill,\n  title         = {{RESOURCE2SKILL}: Distilling Executable Agent Skills from Human-Created Multimodal Resources},\n  author        = {Yijia Fan and Zonglin Di and Zimo Wen and Yifan Yang and Mingxi Cheng and Qi Dai and Bei Liu and Kai Qiu and Yue Dong and Ji Li and Chong Luo},\n  year          = {2026},\n  eprint        = {2606.29538},\n  archivePrefix = {arXiv},\n  primaryClass  = {cs.SE},\n  url           = {https://arxiv.org/abs/2606.29538}\n}',
+'EnvOpt':'@article{huang2026envopt,\n  title   = {EnvOpt: Closed-Loop Environment Optimization for Agent Post-Training},\n  author  = {Huang, Zisu and Zhang, Zicong and Xu, Jingwen and Wang, Rui and Yang, Yifan and Tian, Muzhao and Gao, Xuemei and Dai, Qi and Liu, Bei and Qiu, Kai and Chen, Dongdong and Zheng, Xiaoqing and Luo, Chong},\n  journal = {arXiv preprint arXiv:2611.41901},\n  year    = {2026}\n}',
+'EvalOpt':'@article{tian2026evalopt,\n  title   = {EvalOpt: Evolving Evaluators for Open-Ended Tasks with Human Feedback},\n  author  = {Tian, Muzhao and Cheng, Anzhe and Zeng, Zezi and Yang, Yifan and Li, Yan and Gao, Xin and Huang, Zisu and Xu, Jingwen and Cheng, Mingxi and Liu, Bei and Qiu, Kai and Dai, Qi and Chen, Dong and Dong, Yue and Zheng, Xiaoqing and Luo, Chong},\n  journal = {arXiv preprint arXiv:2612.02431},\n  year    = {2026}\n}',
+'Freehand':'@article{zeng2026freehand,\n  title   = {Freehand: The Bitter Lesson Comes to Agent Harnesses},\n  author  = {Zeng, Zezi and Zhao, Yuke and Tian, Muzhao and Yang, Yifan and Dai, Qi and Liu, Bei and Qiu, Kai and Zhuang, Bohan and Zhu, Jihua and Luo, Chong},\n  journal = {arXiv preprint arXiv:2612.02442},\n  year    = {2026}\n}'
+};
+function esc(s){return s.replace(/[&<>]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c];});}
+var chips = '', list = '', bib = '';
+P.forEach(function (p) {
+  var id = p.name.toLowerCase();
+  chips += '<a class="chip" style="--c:' + p.color + '" href="#' + id + '"><i></i>' + p.name + '</a>';
+  list += '<div class="proj" id="' + id + '" style="--c:' + p.color + '"><div class="when">' + p.when + '</div><div class="pin"><b></b></div>' +
+    '<article class="card"><div>' +
+    '<div class="head"><h3>' + p.name + '</h3><span class="area">' + p.part + '</span>' + (p.venue ? '<span class="venue">' + p.venue + '</span>' : '') + '</div>' +
+    '<p class="title">' + p.paper.replace(/^[^:]+:\s*/, '') + '</p><p class="what">' + p.what + '</p><p class="result">' + p.result + '</p>' +
+    '<div class="links"><a class="btn primary" href="' + p.page + '">Project page</a>' +
+    '<a class="btn" href="' + p.arxiv + '">' + AX + 'Paper</a>' +
+    '<a class="btn" href="https://github.com/' + p.repo + '">' + GH + 'Code <span class="stars" data-repo="' + p.repo + '"></span></a></div>' +
+    '</div></article></div>';
+  bib += '<details><summary>' + p.name + '</summary><pre>' + esc(BIB[p.name]) + '</pre></details>';
+});
+document.getElementById('chips').innerHTML = chips;
+document.getElementById('list').innerHTML = list;
+document.getElementById('bib').innerHTML = bib;
+document.querySelectorAll('.who').forEach(function (w) {
+  w.innerHTML = P.filter(function (p) { return p.part === w.dataset.part; })
+    .map(function (p) { return '<a class="tag" style="--c:' + p.color + '" href="#' + p.name.toLowerCase() + '">' + p.name + '</a>'; }).join('');
+});
+// Live star counts; the page works without them.
+document.querySelectorAll('.stars').forEach(function (s) {
+  fetch('https://api.github.com/repos/' + s.dataset.repo).then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (d) { if (d && d.stargazers_count != null) { var n = d.stargazers_count; s.textContent = '★ ' + (n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : n); } })
+    .catch(function () {});
+});
+var top = document.getElementById('top');
+addEventListener('scroll', function () { top.classList.toggle('scrolled', scrollY > 8); }, { passive: true });
+</script>
+</body>
+</html>
