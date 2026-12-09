@@ -78,7 +78,7 @@ OPTIMIZER_DEPLOYMENT = os.environ.get(
 # keeps thinking on regardless, so sending "disabled" there is a lie we would
 # then have to reason about downstream. Send the honest value instead.
 _ALWAYS_THINKING_PREFIXES: tuple[str, ...] = ("MiniMax-M2",)
-_FLASH_MODEL = "MiniMax-M3.1-Flash"
+_ADAPTIVE_EFFORT_MODELS = {"MiniMax-M3.1-Flash", "MiniMax-M4"}
 _FLASH_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
 REASONING_EFFORT: str | None = None
 
@@ -86,7 +86,7 @@ REASONING_EFFORT: str | None = None
 def _thinking_is_forced(deployment: str) -> bool:
     """True when ``deployment`` cannot honor ``thinking: {"type": "disabled"}``."""
     name = str(deployment or "").strip()
-    return name == _FLASH_MODEL or any(name.startswith(prefix) for prefix in _ALWAYS_THINKING_PREFIXES)
+    return name in _ADAPTIVE_EFFORT_MODELS or any(name.startswith(prefix) for prefix in _ALWAYS_THINKING_PREFIXES)
 
 
 def _resolve_thinking_type(deployment: str) -> str:
@@ -218,11 +218,11 @@ def _chat_messages_impl(
         "max_tokens": min(max_completion_tokens, MAX_TOKENS),
     }
     payload["thinking"] = {"type": _resolve_thinking_type(model)}
-    if model == _FLASH_MODEL:
+    if model in _ADAPTIVE_EFFORT_MODELS:
         effort = REASONING_EFFORT if reasoning_effort is None else reasoning_effort
         if effort:
             if effort not in _FLASH_EFFORTS:
-                raise ValueError(f"Unsupported MiniMax-M3.1-Flash reasoning effort: {effort!r}")
+                raise ValueError(f"Unsupported {model} reasoning effort: {effort!r}")
             payload["reasoning_effort"] = effort
     if TEMPERATURE is not None:
         payload["temperature"] = TEMPERATURE

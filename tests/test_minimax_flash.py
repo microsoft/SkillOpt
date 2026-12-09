@@ -37,11 +37,14 @@ def requests(monkeypatch):
     "chat_target", "chat_optimizer", "chat_target_messages", "chat_optimizer_messages",
 ])
 @pytest.mark.parametrize("effort", [None, "", "low", "medium", "high", "xhigh", "max"])
-def test_flash_effort_at_http_boundary(requests, method, effort):
+@pytest.mark.parametrize("model", ["MiniMax-M3.1-Flash", "MiniMax-M4"])
+def test_adaptive_model_effort_at_http_boundary(requests, method, effort, model, monkeypatch):
+    monkeypatch.setattr(backend, "TARGET_DEPLOYMENT", model)
+    monkeypatch.setattr(backend, "OPTIMIZER_DEPLOYMENT", model)
     args = ([{"role": "user", "content": "hello"}],) if method.endswith("messages") else ("system", "hello")
     getattr(backend, method)(*args, reasoning_effort=effort, retries=1)
     payload = requests[0]
-    assert payload["model"] == "MiniMax-M3.1-Flash"
+    assert payload["model"] == model
     assert payload["thinking"] == {"type": "adaptive"}
     assert payload.get("reasoning_effort") == (effort or None)
     assert not {"service_tier", "reasoning_split", "chat_template_kwargs"} & payload.keys()
@@ -147,7 +150,7 @@ if explicit == "cli":
 args = module.parse_args()
 cfg = module.load_config(args)
 assert cfg["target_model"] == expected, cfg["target_model"]
-assert cfg["optimizer_model"] == (expected if explicit in {"cli", "saved"} else "MiniMax-M3.1-Flash")
+assert cfg["optimizer_model"] == (expected if explicit in {"cli", "saved"} else "MiniMax-M3")
 
 messages = [
     {"role": "user", "content": [
@@ -179,7 +182,7 @@ def probe(*args):
     assert calls[0]["tool_choice"] == "auto"
     assert calls[0]["max_tokens"] == 8000
     for payload in calls:
-        if payload["model"] == "MiniMax-M3.1-Flash":
+        if payload["model"] in {"MiniMax-M3.1-Flash", "MiniMax-M4"}:
             assert payload["thinking"] == {"type": "adaptive"}
             assert payload["reasoning_effort"] == "medium"
         else:
@@ -204,7 +207,8 @@ assert len(calls) == 2
 @pytest.mark.parametrize("entry", ["train", "eval"])
 @pytest.mark.parametrize("region", ["global_en", "cn_zh"])
 @pytest.mark.parametrize("explicit,expected", [
-    ("default", "MiniMax-M3.1-Flash"),
+    ("default", "MiniMax-M3"),
+    ("saved", "MiniMax-M4"),
     ("provider", "MiniMax-M3"),
     ("saved", "MiniMax-M2.7"),
     ("cli", "saved-custom-model"),

@@ -22,10 +22,10 @@ selecting the generic OpenAI-compatible backend.
 | `cursor_exec` | — | ✓ |
 | `copilot_exec` | — | ✓ |
 
-MiniMax defaults to `MiniMax-M3.1-Flash`, with `MiniMax-M3` available explicitly.
+MiniMax defaults to `MiniMax-M3`. The target and optimizer also support explicitly selected `MiniMax-M4` and `MiniMax-M3.1-Flash`.
 `model.minimax_model` supplies the target default; explicit `model.target` and
 `model.optimizer` values take precedence for their respective roles.
-Flash always uses adaptive thinking and accepts reasoning effort `low`, `medium`,
+M4 and Flash always use adaptive thinking and accept reasoning effort `low`, `medium`,
 `high`, `xhigh`, or `max`; empty effort uses the API default (`max`). MiniMax-M3
 honors `model.minimax_enable_thinking` and ignores effort.
 `model.minimax_region` selects the service region: `global_en` (default)
