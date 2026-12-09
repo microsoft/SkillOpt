@@ -1397,14 +1397,21 @@ def _run_codex_cli_exec(
     for image in images or []:
         _validate_exec_path(os.path.dirname(image) or work_dir)
         cmd.extend(["-i", image])
-    cmd.extend(["--output-last-message", last_message_path, prompt])
+    # The prompt goes over stdin ("-"), as in codex_backend and the sleep
+    # backend. Given a prompt argument and a piped stdin, `codex exec` also reads
+    # stdin and appends it, so a rollout started from a pipe would hang on it or
+    # add the parent's input to the prompt.
+    cmd.extend(["--output-last-message", last_message_path, "-"])
 
     try:
         proc = subprocess.run(
             cmd,
             cwd=work_dir,
+            input=prompt,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
