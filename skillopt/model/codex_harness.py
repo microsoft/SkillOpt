@@ -881,6 +881,14 @@ def _run_claude_code_sdk_exec(
     return _run_async(asyncio.wait_for(_query(), timeout=timeout))
 
 
+class _ClaudeCliFailed(RuntimeError):
+    """A non-zero `claude -p` exit, carrying that attempt's raw output."""
+
+    def __init__(self, message: str, raw: str) -> None:
+        super().__init__(message)
+        self.raw = raw
+
+
 def _run_claude_code_cli_exec(
     *,
     work_dir: str,
@@ -948,10 +956,14 @@ def _run_claude_code_cli_exec(
     raw = stdout
     if stderr:
         raw = f"{raw}\n[stderr]\n{stderr}" if raw else stderr
-    response = stdout.strip()
-    if proc.returncode != 0 and not response:
-        return "", raw
-    return response, raw
+    if proc.returncode != 0:
+        # In text mode `claude -p` prints an error result ("API Error: 529 ...",
+        # "Execution error") to stdout and exits 1; that is not an answer.
+        detail = "\n".join(part for part in (stdout.strip(), stderr.strip()) if part)
+        raise _ClaudeCliFailed(
+            f"Claude Code CLI failed with exit code {proc.returncode}: {detail[:4000]}", raw
+        )
+    return stdout.strip(), raw
 
 
 def run_claude_code_exec(
@@ -1005,17 +1017,23 @@ def run_claude_code_exec(
                     _persist_claude_artifacts(work_dir, "\n\n".join(all_raw), "")
                     raise
         if mode != "sdk":
-            response, raw = _run_claude_code_cli_exec(
-                work_dir=work_dir,
-                prompt=attempt_prompt,
-                model=model,
-                timeout=timeout,
-                images=images,
-                data_dirs=data_dirs,
-                allowed_tools=allowed_tools,
-                permission_mode=permission_mode,
-                allow_file_edits=allow_file_edits,
-            )
+            try:
+                response, raw = _run_claude_code_cli_exec(
+                    work_dir=work_dir,
+                    prompt=attempt_prompt,
+                    model=model,
+                    timeout=timeout,
+                    images=images,
+                    data_dirs=data_dirs,
+                    allowed_tools=allowed_tools,
+                    permission_mode=permission_mode,
+                    allow_file_edits=allow_file_edits,
+                )
+            except _ClaudeCliFailed as exc:
+                # Keep every attempt's trace, as for a successful run.
+                all_raw.append(f"===== CLAUDE CLI ATTEMPT {attempt + 1} =====\n{exc.raw}")
+                _persist_claude_artifacts(work_dir, "\n\n".join(all_raw), "")
+                raise
             all_raw.append(f"===== CLAUDE CLI ATTEMPT {attempt + 1} =====\n{raw}")
             last_response = response
             if response.strip():

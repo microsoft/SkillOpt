@@ -349,6 +349,12 @@ All notable changes to SkillOpt are documented here. This project adheres to
   symlinked `~/code/app` (or `/tmp/x` on macOS) found none of the project's
   sessions, and a `run` still moved the checkpoint. `$HOME` and `/` are still
   never matched as an ancestor of the project, under either spelling (#464).
+- The `claude_code_exec` target treats a non-zero `claude -p` exit as a failed
+  call. In text mode the CLI prints an error result such as `API Error: 529 ...`
+  or `Execution error` to stdout and exits 1, and that text was returned as the
+  task's final answer, scored, and passed to reflection. The call now raises, as
+  the `codex_exec`, `cursor_exec` and `copilot_exec` paths already do, and the
+  trace of every attempt is still saved (#482).
 - Apply Codex executable and sandbox aliases consistently across inherited
   YAML, CLI overrides, training, and eval-only entry points. Codex CLI calls
   now use explicit sandbox and approval settings instead of the retired
