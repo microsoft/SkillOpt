@@ -369,6 +369,10 @@ def _react_loop(
                 args = json.loads(str(function.get("arguments", "{}") or "{}"))
             except json.JSONDecodeError:
                 args = {}
+            # Valid JSON that is not an object (an array, a string or null) has
+            # no fields to read, so it is treated like unparsable arguments.
+            if not isinstance(args, dict):
+                args = {}
 
             if function.get("name") == "write_file":
                 obs = _write_file(
