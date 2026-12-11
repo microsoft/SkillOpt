@@ -35,6 +35,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Benchmark-specific dependencies
+dokimi = ["jsonschema>=4.18"]
 alfworld = ["alfworld>=0.4.0", "gymnasium>=0.29.0"]
 # Claude model backend
 claude = ["claude-agent-sdk>=0.1.0", "json_repair>=0.61.0"]
@@ -56,9 +57,10 @@ docs = ["mkdocs-material>=9.5.0", "mkdocstrings[python]>=0.24.0"]
 # the Blocks theme the same way, so they are not valid supported versions.
 webui = ["gradio>=5.50.0,<7"]
 # Development tools
-dev = ["ruff>=0.4.0", "pytest>=8.0.0"]
+dev = ["ruff>=0.4.0", "pytest>=8.0.0", "jsonschema>=4.18"]
 # All optional dependencies (except docs/dev/webui)
 all = [
+    "jsonschema>=4.18",
     "alfworld>=0.4.0",
     "gymnasium>=0.29.0",
     "claude-agent-sdk>=0.1.0",

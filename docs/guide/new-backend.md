@@ -82,6 +82,11 @@ export OPENAI_COMPATIBLE_MODEL="llama-3.3-70b-versatile"
 # Optional: OPENAI_COMPATIBLE_TEMPERATURE, _MAX_TOKENS, _TIMEOUT_SECONDS
 ```
 
+The token limit field defaults to `max_tokens`. For a Bedrock optimizer that
+expects `max_completion_tokens`, export
+`OPTIMIZER_OPENAI_COMPATIBLE_TOKEN_LIMIT_FIELD=max_completion_tokens`.
+The same per-call and per-role token caps apply to either field.
+
 For direct library use, `OPTIMIZER_BACKEND=openai_compatible` and/or
 `TARGET_BACKEND=openai_compatible` select the role. The training and evaluation
 scripts resolve backend selection from their config, so set the split fields
