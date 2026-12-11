@@ -145,6 +145,24 @@ def _task_output_dir(prediction_dir: str, task_id: str) -> str | None:
         return mapped
 
 
+def _load_conversation(item: dict, prediction_dir: str) -> list | None:
+    """Return the item's saved conversation, or None when it has none to show."""
+    task_dir = _task_output_dir(prediction_dir, str(item["id"]))
+    if task_dir is None:
+        return None
+    conv_path = os.path.join(task_dir, "conversation.json")
+    if not os.path.exists(conv_path):
+        return None
+    with open(conv_path) as f:
+        conversation = json.load(f)
+    return conversation or None
+
+
+def count_shown_trajectories(items: list[dict], prediction_dir: str) -> int:
+    """Count the items that fmt_minibatch_trajectories includes in the prompt."""
+    return sum(1 for item in items if _load_conversation(item, prediction_dir))
+
+
 def fmt_minibatch_trajectories(
     items: list[dict],
     prediction_dir: str,
@@ -174,16 +192,10 @@ def fmt_minibatch_trajectories(
     parts: list[str] = []
     for idx, item in enumerate(items, 1):
         tid = str(item["id"])
-        task_dir = _task_output_dir(prediction_dir, tid)
-        if task_dir is None:
-            continue
-        conv_path = os.path.join(task_dir, "conversation.json")
-        if not os.path.exists(conv_path):
-            continue
-        with open(conv_path) as f:
-            conversation = json.load(f)
+        conversation = _load_conversation(item, prediction_dir)
         if not conversation:
             continue
+        task_dir = _task_output_dir(prediction_dir, tid)
 
         traj_text = fmt_trajectory(conversation)
         header = (
@@ -380,7 +392,8 @@ def run_error_analyst_minibatch(
     optimizer_ctx = format_meta_skill_context(meta_skill_context)
     if optimizer_ctx:
         user += optimizer_ctx + "\n\n"
-    user += f"## Failed Trajectories ({len(items)} total)\n{trajectories_text}"
+    n_shown = count_shown_trajectories(items, prediction_dir)
+    user += f"## Failed Trajectories ({n_shown} total)\n{trajectories_text}"
 
     try:
         response, _ = chat_optimizer(
@@ -481,7 +494,8 @@ def run_success_analyst_minibatch(
     optimizer_ctx = format_meta_skill_context(meta_skill_context)
     if optimizer_ctx:
         user += optimizer_ctx + "\n\n"
-    user += f"## Successful Trajectories ({len(items)} total)\n{trajectories_text}"
+    n_shown = count_shown_trajectories(items, prediction_dir)
+    user += f"## Successful Trajectories ({n_shown} total)\n{trajectories_text}"
 
     try:
         response, _ = chat_optimizer(
