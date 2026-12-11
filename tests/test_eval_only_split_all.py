@@ -109,3 +109,23 @@ def test_split_all_still_uses_one_rollout_for_list_envs(tmp_path, isolated_model
 
     assert rollouts == [(str(tmp_path / "out"), ["train_0", "valid_seen_0", "valid_unseen_0"])]
     assert summary["n_items"] == 3
+
+
+def test_reports_named_objective_from_native_fields(tmp_path, isolated_model_state):
+    class Adapter:
+        def setup(self, cfg):
+            pass
+
+        def build_eval_env(self, env_num, split, seed, **kwargs):
+            return [{"id": f"{split}-1", "hard": 1, "soft": 0.5, "n_turns": 30}]
+
+        def rollout(self, env_manager, skill_content, out_dir, **kwargs):
+            return env_manager
+
+    with mock.patch.object(eval_cli, "get_adapter", lambda cfg: Adapter()):
+        summary = _run_eval(tmp_path, "configs/spreadsheetbench/named-objective.yaml")
+    result = summary["objective_result"]
+    assert result["score"] == pytest.approx(0.85)
+    assert result["components"]["n_turns"]["unit"] == "turns"
+    assert result["n_tasks"] == 3
+    assert summary["objective"]["missing"] == "retain"

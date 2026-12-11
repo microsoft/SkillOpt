@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 
-GateAction = Literal["accept_new_best", "accept", "reject"]
+GateAction = Literal["accept_new_best", "accept", "reject", "force_accept"]
 GateMetric = Literal["hard", "soft", "mixed"]
 
 
@@ -37,9 +37,9 @@ class GateResult:
 
     action: GateAction
     current_skill: str
-    current_score: float
+    current_score: float | None
     best_skill: str
-    best_score: float
+    best_score: float | None
     best_step: int
 
 
@@ -202,29 +202,29 @@ def evaluate_gate(
         leading_words=leading_words,
     )
 
-    if cand_score > current_score:
-        if cand_score > best_score:
+    return compare_gate_scores(
+        candidate_skill, cand_score, current_skill, current_score,
+        best_skill, best_score, best_step, global_step,
+    )
+
+
+def compare_gate_scores(
+    candidate_skill: str, candidate_score: float | None,
+    current_skill: str, current_score: float | None,
+    best_skill: str, best_score: float | None, best_step: int, global_step: int,
+    *, force: bool = False,
+) -> GateResult:
+    """Compare projected scores. Any unscorable comparison retains the incumbent."""
+    if candidate_score is None or current_score is None or best_score is None:
+        return GateResult("reject", current_skill, current_score, best_skill, best_score, best_step)
+    if force or candidate_score > current_score:
+        if candidate_score > best_score:
             return GateResult(
-                action="accept_new_best",
-                current_skill=candidate_skill,
-                current_score=cand_score,
-                best_skill=candidate_skill,
-                best_score=cand_score,
-                best_step=global_step,
+                "force_accept" if force else "accept_new_best",
+                candidate_skill, candidate_score, candidate_skill, candidate_score, global_step,
             )
         return GateResult(
-            action="accept",
-            current_skill=candidate_skill,
-            current_score=cand_score,
-            best_skill=best_skill,
-            best_score=best_score,
-            best_step=best_step,
+            "force_accept" if force else "accept",
+            candidate_skill, candidate_score, best_skill, best_score, best_step,
         )
-    return GateResult(
-        action="reject",
-        current_skill=current_skill,
-        current_score=current_score,
-        best_skill=best_skill,
-        best_score=best_score,
-        best_step=best_step,
-    )
+    return GateResult("reject", current_skill, current_score, best_skill, best_score, best_step)

@@ -47,6 +47,7 @@ from skillopt.model import (
     set_target_deployment,
 )
 from skillopt.model.common import default_model_for_backend, normalize_backend_name
+from skillopt.evaluation.objective import configured_objective, score_skill_objective
 from skillopt.utils import compute_score
 
 _OPENAI_DEFAULT_MODEL_SENTINELS = {"gpt-5.4", "gpt-5.5"}
@@ -604,6 +605,7 @@ def load_config(args: argparse.Namespace) -> dict:
 def main() -> None:
     args = parse_args()
     cfg = load_config(args)
+    objective = configured_objective(cfg)
 
     out_root = cfg["out_root"]
     os.makedirs(out_root, exist_ok=True)
@@ -780,6 +782,10 @@ def main() -> None:
         "hard": hard,
         "soft": soft,
     }
+    if objective is not None:
+        summary["objective"] = objective
+        summary["objective_result"] = score_skill_objective(results, objective, skill_content=skill_content, cfg=cfg)
+        print(f"  Named objective: {summary['objective_result']['score']}")
     with open(os.path.join(out_root, "eval_summary.json"), "w") as f:
         json.dump(summary, f, indent=2, ensure_ascii=False)
 
