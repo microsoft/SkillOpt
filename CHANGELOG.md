@@ -7,6 +7,10 @@ All notable changes to SkillOpt are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
+- The OfficeQA `grep` tool accepts a regular expression. Setting `"regex": true`
+  treats the pattern as a case-insensitive regular expression. The default is
+  still a literal, case-insensitive substring. An invalid pattern returns a tool
+  error (thanks @Shizoqua).
 - **Slow-update / meta-skill input budget and parse retries** (both off by
   default). `optimizer.longitudinal_traj_char_budget` caps the total characters of
   the trajectories in the longitudinal comparison: short trajectories stay whole and
