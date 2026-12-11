@@ -117,9 +117,31 @@ def _tool_sequence(trace: Path) -> list[str]:
     return tools
 
 
+def _objective_metrics(record: dict, dokimi_commit: str | None) -> dict:
+    metrics = record["metrics"]
+    coverage = metrics.get("cost_coverage")
+    if isinstance(coverage, dict):
+        full_price = coverage.get("status") == "complete"
+    else:
+        # On the pinned Claude solver, cost_known_calls counts terminal session
+        # receipts and n_calls counts turns. One receipt covers the whole session.
+        full_price = (
+            "cost_coverage" not in metrics
+            and dokimi_commit == "3a040c9f14ed0acb5b764e49264f533696316f75"
+            and metrics.get("mode") == "claude"
+            and metrics.get("cost_known_calls") == 1
+        )
+    return {
+        "cost_usd": metrics.get("cost_usd") if full_price else None,
+        "elapsed_sec": record.get("elapsed_sec"),
+        "n_skill_invocations": metrics.get("n_skill_invocations"),
+        "total_tokens": metrics.get("total_tokens"),
+    }
+
+
 def result_rows(
     cells: dict[tuple[str, int], dict], *, items: list[dict], reps: int,
-    tasks_root: Path, out_dir: Path,
+    tasks_root: Path, out_dir: Path, dokimi_commit: str | None = None,
 ) -> list[dict]:
     rows = []
     for item in items:
@@ -129,7 +151,8 @@ def result_rows(
             reward = record["reward"]
             row_id = task if reps == 1 else f"{task}#run{repeat}"
             row = {"id": row_id, "task_id": task, "repeat": repeat, "task_type": item["task_type"],
-                   "hard": int(reward), "soft": float(reward)}
+                   "hard": int(reward), "soft": float(reward),
+                   "metrics": _objective_metrics(record, dokimi_commit)}
             if item["phase"] == "train":
                 if item["split"] != "train":
                     raise ValueError("Reflection requires a training split")

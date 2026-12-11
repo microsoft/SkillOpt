@@ -112,3 +112,30 @@ def test_native_reflection_reads_bounded_public_evidence(sweep, tmp_path):
     items[0]["split"] = "val"
     with pytest.raises(ValueError, match="training split"):
         result_rows(cells, items=items, reps=2, tasks_root=tasks, out_dir=tmp_path / "invalid")
+
+
+@pytest.mark.parametrize(("coverage", "commit", "known", "price", "expected"), [
+    ("complete", None, 1, 0.0, 0.0),
+    ("complete", None, 1, 0.1, 0.1),
+    ("complete", None, 1, None, None),
+    ("partial", None, 1, 0.1, None),
+    ("unknown", None, 1, 0.0, None),
+    (None, "other", 1, 0.1, None),
+    (None, "3a040c9f14ed0acb5b764e49264f533696316f75", 0, 0.1, None),
+    (None, "3a040c9f14ed0acb5b764e49264f533696316f75", 1, 0.1, 0.1),
+])
+def test_named_rollout_measurements(sweep, tmp_path, coverage, commit, known, price, expected):
+    artifact, options = sweep
+    for record in artifact["results"]:
+        record["metrics"].update(mode="claude", cost_usd=price, n_calls=4, cost_known_calls=known,
+                                 n_skill_invocations=0, total_tokens=220)
+        if coverage is not None:
+            record["metrics"]["cost_coverage"] = {"status": coverage, "scope": "session",
+                                                 "source": "claude_result.total_cost_usd"}
+    cells = validate_cells(artifact, **options)
+    rows = result_rows(cells, items=[dict(id="task", task_type="coding", phase="eval", split="test")],
+                       reps=2, tasks_root=tmp_path, out_dir=tmp_path, dokimi_commit=commit)
+    assert rows[0]["metrics"] == {"cost_usd": expected, "elapsed_sec": 1.25,
+                                 "n_skill_invocations": 0, "total_tokens": 220}
+    assert [r["hard"] for r in rows] == [0, 1]
+    assert not (tmp_path / "predictions").exists()

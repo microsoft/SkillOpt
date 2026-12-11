@@ -114,6 +114,6 @@ class DokimiTaskAdapter(EnvAdapter):
         cells = validate_cells(artifact, harness=harness, task_ids=ids, reps=self.reps,
                                trials_dir=trial / "trials", model=self.model)
         rows = result_rows(cells, items=env_manager, reps=self.reps, tasks_root=self.tasks_root,
-                           out_dir=Path(out_dir))
+                           out_dir=Path(out_dir), dokimi_commit=artifact.get("dokimi_commit"))
         (trial / "rollouts.json").write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
         return rows
