@@ -225,8 +225,9 @@ corpus and makes no network search call.
 | `env.search_mode: azure_search` | Use the model-provided Azure search path. |
 | `env.search_mode: parallel` | Opt in to Parallel's hosted Search MCP. Requires `openai_chat` or `qwen_chat` and the `parallel` extra. |
 | `env.search_mode: keenable` | Opt in to Keenable's search API. Requires `openai_chat` or `qwen_chat`; no extra and no key needed. |
-| `env.search_timeout_seconds` | Whole MCP discovery/search deadline in seconds (default `20`); for `keenable`, the deadline for all queries of one round. |
-| `env.search_max_num_results` | Maximum number of Parallel evidence results per round, or Keenable results per query (default `4`). For Keenable a round can therefore carry up to `max_queries_per_turn × search_max_num_results` results: 16 with the defaults, up to about 97k characters of evidence. |
+| `env.search_mode: specstream` | Opt in to SpecStream's web search API. Requires `openai_chat` or `qwen_chat` and `SPECSTREAM_API_KEY`; no extra needed. |
+| `env.search_timeout_seconds` | Whole MCP discovery/search deadline in seconds (default `20`); for `keenable` and `specstream`, the deadline for all queries of one round. |
+| `env.search_max_num_results` | Maximum number of Parallel evidence results per round, or Keenable or SpecStream results per query (default `4`; at most `50` for SpecStream). For Keenable and SpecStream a round can therefore carry up to `max_queries_per_turn × search_max_num_results` results: 16 with the defaults, up to about 97k characters of evidence. |
 | `env.max_queries_per_turn` / `env.max_tool_turns` | Bound model-requested queries and model rounds. |
 
 #### Parallel Search MCP (opt-in)
@@ -289,6 +290,44 @@ account. Rate-limit and other service errors fail the rollout with a search
 diagnostic; an explicit provider never silently falls back to another one.
 
 Keenable search does not require a local OfficeQA document corpus; parsed
+source-page context is included when that corpus is available. This mode
+changes the evidence source, so its scores are not directly comparable to,
+and are not a reproduction of, the paper's Google-backed search setting.
+
+#### SpecStream search (opt-in)
+
+[SpecStream](https://specstream.ai/docs) web search is never selected
+automatically, by default or by `auto`. It is used only when you set
+`env.search_mode=specstream` explicitly, for example with
+`--cfg-options env.search_mode=specstream`, and it needs `SPECSTREAM_API_KEY`;
+selecting the mode without that variable fails the rollout before the first
+model call and before any request. It calls a plain HTTPS JSON API through the
+core `httpx` dependency, so it needs no extra. SkillOpt bundles no SpecStream
+API key, credential or account; if you enable this mode, you use the service
+under SpecStream's own terms.
+
+**Data boundary.** When this mode is selected, each search round sends each
+query from the model's generated `<search_queries>` to
+`https://api.specstream.ai/v1/web-search`, one HTTPS `POST` per query. A
+request carries exactly:
+
+- a JSON body with the query text as `q`, `env.search_max_num_results` as
+  `num`, and `"speed": "fast"`;
+- your `SPECSTREAM_API_KEY`, in an `Authorization: Bearer` header;
+- SkillOpt's `User-Agent` (`SkillOpt/<version> (+https://github.com/microsoft/SkillOpt)`)
+  and httpx's standard transport headers.
+
+SkillOpt does not send the task question, the OfficeQA corpus or any other
+credential as such. A generated query is model output, though, so it can
+repeat text from the question, from the provided document context or from the
+skill. Redirects are not followed, so the key and the queries go only to that
+endpoint. Each request is billed to the key's account at the `fast` search
+rate listed in SpecStream's documentation. Rate-limit, credit and other
+service errors fail the rollout with a search diagnostic that carries the
+service's error message, with the key redacted; an explicit provider never
+silently falls back to another one.
+
+SpecStream search does not require a local OfficeQA document corpus; parsed
 source-page context is included when that corpus is available. This mode
 changes the evidence source, so its scores are not directly comparable to,
 and are not a reproduction of, the paper's Google-backed search setting.
