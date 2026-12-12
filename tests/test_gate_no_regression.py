@@ -6,6 +6,8 @@ import importlib
 import json
 import os
 
+import pytest
+
 from skillopt_sleep.__main__ import _report_payload
 from skillopt_sleep.backend import Backend, MockBackend
 from skillopt_sleep.config import DEFAULTS, load_config
@@ -98,11 +100,11 @@ def _patch_score_maps(monkeypatch, batches: list[dict[str, float]]) -> None:
     monkeypatch.setattr(consolidate_module, "replay_batch", fake_replay_batch)
 
 
-def _consolidate(**kwargs):
+def _consolidate(*, tasks=None, **kwargs):
     consolidate_module = importlib.import_module("skillopt_sleep.consolidate")
     return consolidate_module.consolidate(
         EditingBackend(),
-        _tasks(),
+        _tasks() if tasks is None else tasks,
         set_learned("# Skill\n", []),
         "",
         gate_metric="hard",
@@ -211,6 +213,57 @@ def test_opt_in_gate_rechecks_regressions_on_final_replay(monkeypatch) -> None:
         "improved",
         "regressed",
     ]
+
+
+@pytest.mark.parametrize(
+    "strict, trial_scores, final_scores, target, accepted",
+    [
+        (True, [0.7, 1.0], [0.8, 0.0], "skill", False),
+        (True, [0.8, 1.0], [0.7, 1.0], "final", False),
+        (False, [0.7, 1.0], [0.7, 1.0], "final", True),
+    ],
+)
+def test_repeated_validation_ids_keep_distinct_scores(
+    monkeypatch, strict, trial_scores, final_scores, target, accepted
+) -> None:
+    train, improved, regressed = _tasks()
+    regressed.id = improved.id = "shared"
+    # A reviewed task file can supply both rows. The second row hides the
+    # first loss if the gate keeps just the last score for each ID.
+    _patch_scores(monkeypatch, [[0.8, 0.0], [0.0], trial_scores, final_scores])
+
+    result = _consolidate(tasks=[train, regressed, improved], gate_no_regression=strict)
+
+    assert result.accepted is accepted
+    trial = next(t for t in result.gate_trials if t["target"] == target)
+    assert trial["blocked_by_regression"] is strict
+    assert [(r["tags"], r["baseline_score"], r["candidate_score"], r["status"]) for r in trial["task_deltas"]] == [
+        (regressed.tags, 0.8, 0.7, "regressed"),
+        (improved.tags, 0.0, 1.0, "improved"),
+    ]
+
+
+def test_repeated_validation_ids_do_not_fill_in_a_missing_result() -> None:
+    consolidate_module = importlib.import_module("skillopt_sleep.consolidate")
+    _, first, second = _tasks()
+    first.id = second.id = "shared"
+    baseline = [(task, ReplayResult(id=task.id, hard=0.5)) for task in (first, second)]
+    candidate = [(second, ReplayResult(id=second.id, hard=1.0))]
+
+    rows = consolidate_module._task_deltas([first, second], baseline, candidate, "hard", 0.5)
+
+    assert rows[0]["candidate_score"] is None
+    assert rows[0]["status"] == "regressed"
+    assert rows[1]["status"] == "improved"
+
+
+def test_repeated_validation_ids_consume_each_replay_once(monkeypatch) -> None:
+    train, task, _ = _tasks()
+    _patch_scores(monkeypatch, [[0.8, 0.0], [0.0], [0.7, 1.0], [0.8, 0.0]])
+
+    result = _consolidate(tasks=[train, task, task], gate_no_regression=True)
+
+    assert result.gate_trials[0]["blocked_by_regression"] is True
 
 
 def test_opt_in_gate_rejects_missing_task_during_trial(monkeypatch) -> None:

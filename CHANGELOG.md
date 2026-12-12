@@ -337,6 +337,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   candidate reused both numbers. This adds one selection rollout per epoch
   boundary in force-write mode (none when the exact skill text is already
   cached). The validation-best skill and gated mode are unchanged (#404).
+- SkillOpt-Sleep compares each validation row separately when task IDs repeat.
+  Previously the last score for an ID could hide a regression on an earlier
+  row, letting an edit pass `gate_no_regression` and misreporting task changes.
 - Close four ways invalid evidence could reach the SkillOpt-Sleep gate: recall
   no longer brings a content twin of tonight's held-out task into training,
   a measured tool route no longer credits a self-reported `TOOL_CALL:` marker,
