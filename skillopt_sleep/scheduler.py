@@ -313,7 +313,11 @@ def unschedule(project: Optional[str] = None, *, all_projects: bool = False) -> 
         managed = []
     elif project:
         marker = _project_marker(project)
+        if not any(marker in ln for ln in managed):
+            return False, f"No scheduled entry for {os.path.abspath(project)}; nothing removed."
         managed = [ln for ln in managed if marker not in ln and ln.strip()]
+    else:
+        return False, "No project specified to unschedule."
     if managed:
         block = _BEGIN + "\n" + "\n".join(managed) + "\n" + _END
         new_crontab = (outside + "\n\n" + block + "\n").lstrip("\n")

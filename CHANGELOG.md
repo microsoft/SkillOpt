@@ -314,6 +314,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   without `node`, so a scheduled Claude or Codex night could not call its
   model. A `%` in the project path is also escaped now, since cron cut the
   command there (#447).
+- `skillopt-sleep unschedule` for a project now says when it removed nothing,
+  and exits 1. It printed "Removed." and exited 0 whenever no managed cron
+  entry matched the project, for example one scheduled under a symlinked path
+  to the same directory, so the nightly job (with `--auto-adopt`, if set) kept
+  running. The Windows branch already reported this as a failure (#526).
 - `insert_after` with a target that ends in a newline now inserts right
   after that line instead of after the next one, which could file the new
   text under the following heading or inside a protected region (#407).
