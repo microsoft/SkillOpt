@@ -384,6 +384,13 @@ All notable changes to SkillOpt are documented here. This project adheres to
   pipe (the Copilot MCP plugin, `ssh host cmd`, `docker run -i`) hung until the
   rollout timed out, or sent whatever arrived on that pipe to the model
   (#490).
+- A `codex_exec` rollout that hits `exec_timeout` saves what Codex printed to
+  `codex_raw.txt` as text. On Linux and macOS Python hands that output back as
+  bytes. When only one stream had output (usually Codex's banner on stderr)
+  and `codex_raw.txt` had no earlier turn, saving it raised `TypeError: write()
+  argument must be str, not bytes`, which replaced the timeout as the rollout's
+  error and left `codex_raw.txt` empty. Otherwise the output was saved as
+  `b'...'` text (#524).
 - Exclude sub-agent transcripts and plugin-generated sessions from Sleep task
   mining (thanks @codeL1985, #99).
 - Normalize validation-gate density against the proposed edits and handle
