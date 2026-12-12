@@ -154,6 +154,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
+  preserves the transcript harvest cursor so the next harvest can still read
+  sessions that arrived before the replay.
 - OfficeQA matches a negative number written with a Unicode minus sign
   (U+2212) against its hyphen-minus form. PDF-extracted tables often write
   `−5.2` with U+2212, which normalized differently from the gold `-5.2`, so a

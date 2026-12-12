@@ -766,6 +766,7 @@ def run_sleep_cycle(
     cfg: Optional[SleepConfig] = None,
     *,
     seed_tasks: Optional[List[TaskRecord]] = None,
+    seed_tasks_from_harvest: bool = False,
     dry_run: bool = False,
     clock: Optional[float] = None,
     backend: Optional[Backend] = None,
@@ -777,6 +778,8 @@ def run_sleep_cycle(
     cfg : SleepConfig
     seed_tasks : optional pre-built TaskRecords (used by the experiment to
         inject a known persona instead of harvesting ~/.claude).
+    seed_tasks_from_harvest : the handoff driver already harvested this
+        night's tasks, so completing the night should advance its cursor.
     dry_run : harvest+mine+replay but DO NOT stage/adopt (report only).
     clock : fixed epoch seconds for deterministic timestamps in tests.
     backend : optional pre-built Backend; the handoff driver passes one so
@@ -1006,10 +1009,12 @@ def run_sleep_cycle(
         gate_no_regression=bool(cfg.get("gate_no_regression", False)),
     )
 
+    if seed_tasks is None or seed_tasks_from_harvest:
+        state.set_last_harvest(project, started, harvest_source)
+
     if not tasks:
         report.ended_at = _now_iso(clock)
         report.notes.append("no tasks mined — nothing to consolidate")
-        state.set_last_harvest(project, started, harvest_source)
         state.record_night({"night": night, "accepted": False, "n_tasks": 0})
         if not dry_run:
             state.save()
@@ -1334,7 +1339,6 @@ def run_sleep_cycle(
                 )
         except Exception:
             pass
-        state.set_last_harvest(project, started, harvest_source)
         night_scores = (
             {"baseline": result.baseline_score, "candidate": result.candidate_score}
             if scores_measured
