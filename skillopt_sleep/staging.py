@@ -20,7 +20,7 @@ import time
 import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from skillopt_sleep.types import SleepReport
 
@@ -107,11 +107,32 @@ def _is_secret_mapping_key(key: Any) -> bool:
         _SECRET_MAPPING_KEY_SUFFIXES
     )
 
+def _redact_openai_key(match: re.Match[str]) -> str:
+    """Redact an ``sk-`` key unless it is the tail of an ordinary word.
+
+    The pattern is not anchored to a token start, because a key glued to
+    preceding text must still be scrubbed. But then hyphenated prose such as
+    ``ask-a-question`` matches from its ``sk-``. Real keys carry a digit or an
+    upper-case letter, so a match glued to a preceding letter whose tail is
+    plain lower-case is left alone.
+    """
+    token = match.group(0)
+    start = match.start()
+    previous = match.string[start - 1] if start else ""
+    if previous.isalpha() and not any(
+        ch.isdigit() or ch.isupper() for ch in token[3:]
+    ):
+        return token
+    return "[REDACTED_OPENAI_KEY]"
+
+
 # Secret patterns scrubbed from any free-text we persist to the staging dir
 # (diagnostics, reports). Kept here so every on-disk artifact shares one
 # redaction pass; harvest_codex reuses these for session text too.
-_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"sk-[A-Za-z0-9_-]{10,}"), "[REDACTED_OPENAI_KEY]"),
+_SECRET_PATTERNS: tuple[
+    tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...
+] = (
+    (re.compile(r"sk-[A-Za-z0-9_-]{10,}"), _redact_openai_key),
     # Distinctive vendor token prefixes (low false-positive: these prefixes do
     # not occur in normal diagnostic prose).
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED_AWS_KEY]"),
