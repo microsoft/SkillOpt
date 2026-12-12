@@ -157,6 +157,58 @@ All notable changes to SkillOpt are documented here. This project adheres to
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.
+- OfficeQA matches a negative number written with a Unicode minus sign
+  (U+2212) against its hyphen-minus form. PDF-extracted tables often write
+  `−5.2` with U+2212, which normalized differently from the gold `-5.2`, so a
+  correct answer scored 0 on EM and F1. U+2212 is now normalized to `-` before
+  the comparison, and different signs still do not match (thanks @Shizoqua).
+- SpreadsheetBench code extraction handles a reply whose code fence is never
+  closed. A reply cut off at the token limit after a ```python line made
+  `extract_code` return the whole reply, so the fence line and any prose before
+  it were run as Python and the attempt failed with a SyntaxError. The code
+  after the opening fence is now returned (thanks @Shizoqua).
+- The SpreadsheetBench ReAct auto-verify finds the output workbook named by
+  `solution.py`. A relative `OUTPUT_PATH` was checked against the process
+  working directory instead of the work directory where the script runs, and
+  a trailing comment on the line (`OUTPUT_PATH = "out.xlsx"  # ...`) became part
+  of the path. Either case reported "Output file not found" for a correct
+  solution, which could make the model rewrite a working script. Both are now
+  handled (thanks @Shizoqua).
+- The SpreadsheetBench ReAct agent keeps going when a tool call's arguments are
+  valid JSON that is not an object, such as `["echo hello"]`, `"echo hello"` or
+  `null`. Such arguments raised an AttributeError in the tool loop, which ended
+  the attempt and reported `agent-error` as the failure reason. They are now
+  treated like unparsable arguments (thanks @Shizoqua).
+- SpreadsheetBench code extraction picks the Python block when a shell block
+  comes first. `extract_code` returned the first fenced block in the reply, so a
+  shell example such as `pip install openpyxl` shown before the script was run as
+  Python and failed with a SyntaxError. A block labelled `python`, `py` or with no
+  label is now preferred, and the old behaviour is kept when there is none (thanks @Shizoqua).
+- The OfficeQA tool loop keeps going when a tool call's arguments are malformed
+  JSON or valid JSON that is not an object. Such arguments ended the attempt with
+  a JSON or AttributeError, so the model's next reply, which could hold the right
+  answer, was never read. They now become an empty dict, as in the ReAct
+  SpreadsheetBench loop (thanks @Shizoqua).
+- `extract_json` returns a JSON object or `None`, as its signature says. A
+  ```` ```json ```` fence holding a valid array or string was returned as is,
+  and the optimizer's reflection then read it as an object. A string that
+  contained `patch` raised a TypeError during the patch lookup, which dropped
+  that minibatch's patch. Such a reply now returns `None` (thanks @Shizoqua).
+- The success analyst sees the trajectory memory when a step buffer is present.
+  `run_success_analyst_minibatch` built its previous-steps context as the step
+  buffer or the trajectory memory, so the memory was dropped whenever a step
+  buffer was set. The failure analyst always keeps both. Both analysts now build
+  the same context, the step buffer first (thanks @Shizoqua).
+- SkillOpt-Sleep's rubric judge treats a reply with no `score` as unparsable.
+  A JSON reply that had a reason but no score defaulted the score to 0.0 and
+  returned the judge's reason as the rationale, so a failure could be reported
+  with the judge's own words as its cause. Such a reply now returns
+  `judge-parse-failed`, as a `"score": null` reply already does (thanks @Shizoqua).
+- **SkillOpt-Sleep keeps learned rules after a stray end marker.**
+  `extract_learned` read up to the first `LEARNED END` marker anywhere in the
+  document, so an END marker before the learned block made the block read as
+  empty and the next edit rewrote it without the adopted rules. It now reads to
+  the first END marker after the START marker. (thanks @leninworld)
 - `scripts/train.py` accepts `--slow_update_gate_with_selection`. The config key
   `optimizer.slow_update_gate_with_selection` exists, but the flag was never
   added, so `--slow_update_gate_with_selection true` failed with an
@@ -300,6 +352,12 @@ All notable changes to SkillOpt are documented here. This project adheres to
   symlinked `~/code/app` (or `/tmp/x` on macOS) found none of the project's
   sessions, and a `run` still moved the checkpoint. `$HOME` and `/` are still
   never matched as an ancestor of the project, under either spelling (#464).
+- The `claude_code_exec` target treats a non-zero `claude -p` exit as a failed
+  call. In text mode the CLI prints an error result such as `API Error: 529 ...`
+  or `Execution error` to stdout and exits 1, and that text was returned as the
+  task's final answer, scored, and passed to reflection. The call now raises, as
+  the `codex_exec`, `cursor_exec` and `copilot_exec` paths already do, and the
+  trace of every attempt is still saved (#482).
 - Apply Codex executable and sandbox aliases consistently across inherited
   YAML, CLI overrides, training, and eval-only entry points. Codex CLI calls
   now use explicit sandbox and approval settings instead of the retired
@@ -312,18 +370,34 @@ All notable changes to SkillOpt are documented here. This project adheres to
   be joined are now rolled out one by one, each into its own folder because
   ALFWorld resumes from an existing `results.jsonl`. Anything that could be
   joined before still runs as one rollout (#466).
+- `openai_chat` targets that use the Responses API (`gpt-5.4-pro`, the
+  `*-codex` models, `codex-mini`) return tool calls as objects, like Chat
+  Completions. They were plain dicts, so OfficeQA's tool loop failed with
+  `'dict' object has no attribute 'model_dump'` and every item that called a
+  tool scored 0 (#494).
 - Reject duplicate and overlapping IDs while materializing SearchQA manifests
   (thanks @zixuanguo786-ctrl, #105).
 - Make JSON-array extraction robust to unmatched braces and keep malformed
   scans linear-time (thanks @zixuanguo786-ctrl, #103; follow-up #136).
 - Package Markdown prompt assets in wheels and tolerate Windows temporary-file
   cleanup failures (thanks @nankingjing, #135; follow-up #137).
+- The `codex_exec` target sends its prompt to `codex exec -` over stdin, as the
+  optimizer and SkillOpt-Sleep backends do. With the prompt as an argument,
+  Codex also read the trainer's stdin and appended it, so a run started from a
+  pipe (the Copilot MCP plugin, `ssh host cmd`, `docker run -i`) hung until the
+  rollout timed out, or sent whatever arrived on that pipe to the model
+  (#490).
 - Exclude sub-agent transcripts and plugin-generated sessions from Sleep task
   mining (thanks @codeL1985, #99).
 - Normalize validation-gate density against the proposed edits and handle
   zero-edit candidates safely (thanks @SparshGarg999, #102).
 - Route optimizer-role MiniMax calls through the MiniMax backend (thanks
   @jcforever1, #116).
+- The WebUI Results tab reads the run folders the trainer writes. It expected a
+  `<benchmark>/<run>/config.yaml` layout that nothing produces, so a finished
+  run showed up as its `skills/` and `steps/` folders with no score. It now
+  lists each run with its benchmark, best selection score and step count, from
+  `config.json`, `summary.json` and `history.json` (#492).
 - Surface Claude CLI spawn failures instead of silently turning them into zero
   scores (thanks @Phoenix0531-sudo, #126).
 - Improve Claude CLI behavior on Windows, including `.cmd` resolution and

@@ -74,8 +74,10 @@ h2{text-wrap:balance;margin:0;font-size:clamp(28px,3.4vw,38px);letter-spacing:-.
 .head h3{margin:0;font-size:22px;color:var(--ink);letter-spacing:-.01em}
 .area{font-size:12.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--c)}
 .title{margin:2px 0 0;font-size:14.5px;color:var(--muted)}
-.what{margin:10px 0 0;font-size:15.5px;max-width:72ch;text-wrap:pretty}
-.result{margin:12px 0 0;padding:10px 14px;border-left:3px solid var(--c);border-radius:0 10px 10px 0;background:color-mix(in srgb,var(--c) 6%,#fff);font-size:15px;color:var(--ink);max-width:72ch;text-wrap:pretty}
+.insight{margin:12px 0 0;font-size:17px;line-height:1.5;font-weight:600;color:var(--ink);max-width:680px;text-wrap:pretty}
+.what{margin:8px 0 0;font-size:15px;color:var(--muted);max-width:680px;text-wrap:pretty}
+.ev{display:block;font-size:11.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--c);margin-bottom:2px}
+.result{margin:12px 0 0;padding:10px 14px;border-left:3px solid var(--c);border-radius:0 10px 10px 0;background:color-mix(in srgb,var(--c) 6%,#fff);font-size:14.5px;color:var(--body);max-width:680px;box-sizing:border-box;text-wrap:pretty}
 .result b{color:color-mix(in srgb,var(--c) 72%,#000)}
 .links{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 .btn{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 13px;border-radius:9px;border:1px solid var(--line);font-size:14px;font-weight:650;text-decoration:none;color:var(--ink);background:#fff}
@@ -119,7 +121,7 @@ footer a{color:var(--muted)}
     <nav class="nav" aria-label="Sections">
       <a href="#map">The series</a>
       <a href="#projects">Projects</a>
-      <a href="#idea">Approach</a>
+      <a href="#idea">Lessons</a>
       <a href="#cite">Cite</a>
     </nav>
     <a class="ms" href="https://www.microsoft.com/en-us/research/" target="_blank" rel="noopener" aria-label="Microsoft Research">
@@ -162,12 +164,12 @@ footer a{color:var(--muted)}
 
 <section class="alt" id="idea">
   <div class="wrap">
-    <h2>A shared approach</h2>
-    <p class="sub">The projects differ in what they optimize, but they follow the same rules.</p>
+    <h2>What we have learned</h2>
+    <p class="sub">Each project answers a narrow question. Read together, they point to a few broader lessons.</p>
     <div class="idea">
-      <div><h3>Optimize the system, not only the weights</h3><p>Skills, environments, evaluators and harnesses are improved directly. Several projects leave the model frozen and change only what surrounds it.</p></div>
-      <div><h3>Keep a change only if the evidence holds</h3><p>Proposed changes are measured on held-out data or against human judgments, and kept only when they help.</p></div>
-      <div><h3>Measure against strong baselines</h3><p>Results are compared with hand-designed parts and leading methods, across several models, benchmarks and harnesses.</p></div>
+      <div><h3>Hand-designed parts can be learned</h3><p>Skills and evaluators can be trained as text while the model stays frozen, and training environments can be generated in a loop. Much of what is still hand-designed does not have to be.</p></div>
+      <div><h3>Improvement loops need a gate</h3><p>Loops that keep every change drift or stall. The ones that keep improving accept a change only when held-out data or human judgments support it, and keep track of why each change was made.</p></div>
+      <div><h3>Stronger models need less built in</h3><p>Fixed workflows and generated skills do not help every model equally. As models get stronger, more decisions can be left to the model, and fixed presets start to get in the way.</p></div>
     </div>
   </div>
 </section>
@@ -194,33 +196,39 @@ var AX = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#b31b1b" d="M4
 var P = [
   { name:'SkillLens', mark:'SL', color:'#0284c7', part:'Skills', when:'May 2026', repo:'microsoft/SkillLens',
     paper:'From Raw Experience to Skill Consumption: A Systematic Study of Model-Generated Agent Skills',
-    what:'Studies model-generated skills across their whole life cycle, from the experience they are drawn from to how they are extracted and how other models use them.',
-    result:'Across <b>five agent task domains</b>, model-generated skills help on average but can also hurt; a meta&#8209;skill built from the findings <b>consistently improves skill quality</b> across domains and substantially reduces negative transfer.',
+    insight:'Model-generated skills help on average, but not reliably. A model can write good skills yet use them poorly, or the reverse, and usefulness does not follow model size.',
+    what:'Studies the full life cycle of model-generated skills: the experience they come from, how they are extracted, and how other models use them.',
+    result:'Tested across <b>five agent task domains</b> with several extractor and target models. A meta&#8209;skill built from these findings improves skill quality and reduces negative transfer.',
     page:'https://microsoft.github.io/SkillLens/', arxiv:'https://arxiv.org/abs/2605.23899' },
   { name:'SkillOpt', mark:'SO', color:'#7c3aed', part:'Skills', when:'May 2026', repo:'microsoft/SkillOpt',
     paper:'SkillOpt: Executive Strategy for Self-Evolving Agent Skills', venue:'NeurIPS 2026 Spotlight',
-    what:'Trains a skill document for a frozen agent the way an optimizer trains weights: bounded edits, a learning-rate budget, and a change is kept only if it improves a held-out score.',
-    result:'Best or tied on <b>all 52</b> model, benchmark and harness settings; on GPT-5.5, <b>+23.5 points</b> in direct chat and <b>+24.8 points</b> inside Codex.',
+    insight:'A skill can be trained the way weights are. With small bounded edits and a validation gate, a skill document improves steadily instead of drifting.',
+    what:'A separate optimizer model turns scored rollouts into add, delete and replace edits on one skill document for a frozen agent. An edit is kept only if it improves a held&#8209;out score.',
+    result:'Tested on <b>six benchmarks, seven models and three harnesses</b>. On GPT&#8209;5.5, trained skills raise accuracy by <b>19 to 25 points</b> over no skill, and keep their value when moved to other models and harnesses.',
     page:'https://microsoft.github.io/SkillOpt/', arxiv:'https://arxiv.org/abs/2605.23904' },
   { name:'Resource2Skill', mark:'R2', color:'#db2777', part:'Skills', when:'Jun 2026', repo:'microsoft/Resource2Skill',
     paper:'Resource2Skill: Distilling Executable Agent Skills from Human-Created Multimodal Resources',
-    what:'Turns tutorial videos, code, articles and reference artifacts into an executable skill wiki that agents browse and compose to build web pages, decks, spreadsheets, 3D scenes and music.',
-    result:'Across seven authoring domains, <b>+11.9 points</b> over agents without skills, and ahead of strong harness baselines in <b>26 of 28</b> settings.',
+    insight:'Tutorials, code and articles made for people already contain the know&#8209;how agents need. It becomes usable once it is turned into executable, multimodal skills rather than plain text.',
+    what:'Distills tutorial videos, repositories, articles and reference artifacts into a hierarchical skill wiki that agents browse and compose, and grows it online when coverage runs out.',
+    result:'Tested in <b>seven authoring domains</b>: <b>+11.9 points</b> over agents without skills. Ablations show the multimodal format, the hierarchy and source diversity each contribute.',
     page:'https://microsoft.github.io/Resource2Skill/', arxiv:'https://arxiv.org/abs/2606.29538' },
   { name:'EnvOpt', mark:'EN', color:'#2563eb', part:'Training environments', when:'Nov 2026', repo:'microsoft/EnvOpt',
     paper:'EnvOpt: Closed-Loop Environment Optimization for Agent Post-Training',
+    insight:'Self-improvement through generated environments stalls when the loop loses track of why each environment exists. Tying every environment to a traceable training target keeps it improving.',
     what:'A data agent maps what the policy still gets wrong, builds tool-use environments that target it, trains the policy with online RL, and repeats.',
-    result:'On Qwen3-4B, <b>+16.2 points</b> on average across τ²-Bench, BFCL-v4 and AppWorld; the trained 4B model beats the untrained 8B and 30B-A3B models.',
+    result:'On Qwen3&#8209;4B across &tau;&sup2;&#8209;Bench, BFCL&#8209;v4 and AppWorld: <b>+16.2 points</b> on average, while a vanilla data agent shows no consistent gain over rounds.',
     page:'https://microsoft.github.io/EnvOpt/', arxiv:'https://arxiv.org/abs/2611.41901' },
   { name:'EvalOpt', mark:'EV', color:'#1e9f74', part:'Evaluators', when:'Dec 2026', repo:'microsoft/EvalOpt',
     paper:'EvalOpt: Evolving Evaluators for Open-Ended Tasks with Human Feedback',
-    what:'Learns an evaluation procedure from pairwise human preferences, with model weights frozen: what evidence to check and how to score it.',
-    result:'Across 19 domains, agreement with held-out human judgments rises from <b>61.5% to 69.6%</b>, ahead of GEPA, SkillOpt and Meta-Harness.',
+    insight:'People can often tell which of two outputs is better without being able to write the rubric. Those pairwise judgments are enough to evolve a better evaluator, with model weights left untouched.',
+    what:'Learns what evidence to check and how to score it from pairwise human preferences, asking for labels where current evaluators disagree.',
+    result:'Across <b>19 domains</b>, agreement with held-out human judgments rises from <b>61.5% to 69.6%</b>. Outputs guided by the evolved evaluator are preferred in blind comparisons.',
     page:'https://microsoft.github.io/EvalOpt/', arxiv:'https://arxiv.org/abs/2612.02431' },
   { name:'Freehand', mark:'FH', color:'#f2641f', part:'Harnesses', when:'Dec 2026', repo:'microsoft/FreeHand',
     paper:'Freehand: The Bitter Lesson Comes to Agent Harnesses',
-    what:'Gives a frontier model one bash tool, a prompt of about 200 words, a context it edits itself and a meter for context, cost and time, and leaves every other decision to the model.',
-    result:'Beats Codex, Claude Code and Gemini CLI in all 11 settings, <b>+5.1 points at 49% lower cost</b>, and is also ahead of OpenCode, Pi and DeepSeek Harness.',
+    insight:'The bitter lesson has reached agent harnesses. Preset prompts, tools, timeouts and compaction help weaker models but hold frontier models back. As models get stronger, the best harness decides less.',
+    what:'Gives the model one bash tool, a prompt of about 200 words, a context it manages itself and a meter for context, cost and time, and leaves every other decision to the model.',
+    result:'Tested on <b>five domains with three frontier model families</b>. With fewer presets, frontier models scored <b>5.1 points higher at about half the cost</b> than in their own harnesses; with lower-tier models, the presets helped again.',
     page:'https://microsoft.github.io/FreeHand/', arxiv:'https://arxiv.org/abs/2612.02442' }
 ];
 var BIB = {
@@ -239,7 +247,7 @@ P.forEach(function (p) {
   list += '<div class="proj" id="' + id + '" style="--c:' + p.color + '"><div class="when">' + p.when + '</div><div class="pin"><b></b></div>' +
     '<article class="card"><div>' +
     '<div class="head"><h3>' + p.name + '</h3><span class="area">' + p.part + '</span>' + (p.venue ? '<span class="venue">' + p.venue + '</span>' : '') + '</div>' +
-    '<p class="title">' + p.paper.replace(/^[^:]+:\s*/, '') + '</p><p class="what">' + p.what + '</p><p class="result">' + p.result + '</p>' +
+    '<p class="title">' + p.paper.replace(/^[^:]+:\s*/, '') + '</p><p class="insight">' + p.insight + '</p><p class="what">' + p.what + '</p><p class="result"><span class="ev">Evidence</span>' + p.result + '</p>' +
     '<div class="links"><a class="btn primary" href="' + p.page + '">Project page</a>' +
     '<a class="btn" href="' + p.arxiv + '">' + AX + 'Paper</a>' +
     '<a class="btn" href="https://github.com/' + p.repo + '">' + GH + 'Code <span class="stars" data-repo="' + p.repo + '"></span></a></div>' +

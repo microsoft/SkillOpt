@@ -181,11 +181,21 @@ def _auto_verify(work_dir: str) -> str:
                 stripped = line.strip()
                 if stripped.startswith("OUTPUT_PATH"):
                     try:
-                        val = stripped.split("=", 1)[1].strip()
-                        output_path = val.strip("'\"").strip()
+                        value = stripped.split("=", 1)[1].strip()
+                        if value[:1] in ("'", '"'):
+                            # Quoted path: keep only what is between the quotes, so a
+                            # trailing comment is not read as part of the path.
+                            end = value.find(value[0], 1)
+                            output_path = value[1:end] if end != -1 else None
+                        else:
+                            output_path = value.split("#", 1)[0].strip() or None
                     except Exception:  # noqa: BLE001
                         pass
                     break
+    # solution.py runs with work_dir as its working directory, so a relative
+    # OUTPUT_PATH is relative to work_dir, not to the process running this check.
+    if output_path and not os.path.isabs(output_path):
+        output_path = os.path.join(work_dir, output_path)
 
     if not output_path or not os.path.exists(output_path):
         xlsx_files = [
@@ -358,6 +368,10 @@ def _react_loop(
             try:
                 args = json.loads(str(function.get("arguments", "{}") or "{}"))
             except json.JSONDecodeError:
+                args = {}
+            # Valid JSON that is not an object (an array, a string or null) has
+            # no fields to read, so it is treated like unparsable arguments.
+            if not isinstance(args, dict):
                 args = {}
 
             if function.get("name") == "write_file":
