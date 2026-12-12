@@ -31,6 +31,7 @@ dependencies = [
     "azure-identity>=1.15.0",
     "azure-core>=1.30.0",
     "httpx>=0.27.0",
+    "markdown-it-py>=4.3.0",
 ]
 
 [project.optional-dependencies]
