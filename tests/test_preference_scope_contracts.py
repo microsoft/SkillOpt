@@ -1,16 +1,10 @@
 """Synthetic evidence contracts for #154; no real preference inference is tested."""
-import json
-
 import pytest
 
 from skillopt_sleep.llm_miner import _digest_to_prompt
 from skillopt_sleep.mine import heuristic_mine, mine
+from skillopt_sleep.tasks_file import load_tasks_file, make_tasks_payload, write_tasks_file
 from skillopt_sleep.types import SessionDigest
-
-
-class ScopeEvidenceLoss(AssertionError):
-    """Only this known retention gap is allowed to xfail."""
-
 
 CASES = [
     ("durable", "For all future status reports, use bullet points.",
@@ -50,13 +44,18 @@ def test_scope_evidence_survives_individual_heuristic_mining(case):
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c[0] for c in CASES])
-@pytest.mark.xfail(strict=True, raises=ScopeEvidenceLoss, reason="Proposed #154 contract: dedup currently retains first context only")
-def test_paired_scope_evidence_survives_public_mine_and_dedup(case):
+def test_paired_scope_evidence_survives_public_mine_and_dedup(case, tmp_path):
     digests = sessions(case)
     records = mine(digests, val_fraction=0, test_fraction=0)
     assert len(records) == 1
     assert records[0].source_sessions == [d.session_id for d in digests]
-    payload = json.dumps(records[0].to_dict())
-    missing = [d.session_id for d in digests if d.user_prompts[-1] not in payload]
-    if missing:
-        raise ScopeEvidenceLoss(f"Missing scope evidence from sessions: {missing}")
+
+    path = write_tasks_file(str(tmp_path / "tasks.json"), make_tasks_payload(records, project=digests[0].project))
+    reloaded, _ = load_tasks_file(path)
+    record = reloaded[0]
+    context_by_session = record.to_dict().get("context_by_session", {})
+    assert list(context_by_session) == [d.session_id for d in digests]
+    for digest in digests:
+        assert digest.user_prompts[-1] in context_by_session[digest.session_id]
+    assert digests[0].user_prompts[-1] in record.context_excerpt
+    assert digests[1].user_prompts[-1] not in record.context_excerpt
