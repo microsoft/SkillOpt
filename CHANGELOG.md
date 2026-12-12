@@ -282,6 +282,14 @@ All notable changes to SkillOpt are documented here. This project adheres to
   and `qwen_chat` skipped its `qwen_chat_*` settings. These targets now go
   through the shared router, as ReAct mode does; `openai_chat` is unchanged
   (#445).
+- SpreadsheetBench no longer scores prediction files left by an earlier run.
+  The rollout took an existing `<no>_pred.xlsx` as this run's output, so
+  re-running into the folder of an interrupted run could score the old
+  workbook (single mode didn't even run the new code), and ReAct could reuse
+  an old `solution.py` for the other test cases. Before a batch starts, both
+  batch runners now delete those files for each pending task. Folders that
+  are links, or that a finished task also uses, are left alone, and a file
+  that can't be removed fails only its task (#539).
 - ALFWorld executes the action that the rollout records. The projection took
   the first `<action>` and the first `</action>` separately, so a `</action>`
   mentioned in the reasoning sent an empty action to the environment while the
