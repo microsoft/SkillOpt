@@ -671,9 +671,9 @@ def test_full_auto_environment_variable_warns_in_subprocess():
 
 
 @pytest.mark.parametrize("full_auto_setting", [True, False])
-@mock.patch("skillopt.model.codex_harness.subprocess.run")
+@mock.patch("skillopt.model.codex_harness.run_with_file_capture")
 def test_codex_harness_full_auto_is_ignored(
-    mock_run,
+    mock_capture,
     monkeypatch,
     tmp_path,
     full_auto_setting,
@@ -687,8 +687,7 @@ def test_codex_harness_full_auto_is_ignored(
     )
     monkeypatch.setattr(backend_config, "EXEC_EMPTY_RESPONSE_RETRIES", 0)
 
-    mock_proc = mock.MagicMock(returncode=0, stdout="", stderr="")
-    mock_run.return_value = mock_proc
+    mock_capture.return_value = (0, "", "")
 
     with (
         mock.patch("skillopt.model.codex_harness._persist_codex_artifacts"),
@@ -703,8 +702,8 @@ def test_codex_harness_full_auto_is_ignored(
             full_auto=full_auto_setting,
         )
 
-    mock_run.assert_called_once()
-    command = mock_run.call_args.args[0]
+    mock_capture.assert_called_once()
+    command = mock_capture.call_args.args[0]
 
     assert command[command.index("--sandbox") + 1] == "danger-full-access"
     assert "--approval-policy" not in command
@@ -722,9 +721,9 @@ def test_codex_harness_full_auto_is_ignored(
         (True, True, "true", "live"),
     ],
 )
-@mock.patch("skillopt.model.codex_harness.subprocess.run")
+@mock.patch("skillopt.model.codex_harness.run_with_file_capture")
 def test_codex_harness_cli_forwards_network_and_web_search(
-    mock_run,
+    mock_capture,
     monkeypatch,
     tmp_path,
     network_access,
@@ -740,7 +739,7 @@ def test_codex_harness_cli_forwards_network_and_web_search(
         web_search=web_search,
     )
     monkeypatch.setattr(backend_config, "EXEC_EMPTY_RESPONSE_RETRIES", 0)
-    mock_run.return_value = mock.MagicMock(returncode=0, stdout="", stderr="")
+    mock_capture.return_value = (0, "", "")
 
     with (
         mock.patch("skillopt.model.codex_harness._persist_codex_artifacts"),
@@ -753,7 +752,7 @@ def test_codex_harness_cli_forwards_network_and_web_search(
             timeout=10,
         )
 
-    command = mock_run.call_args.args[0]
+    command = mock_capture.call_args.args[0]
     overrides = _command_config_overrides(command)
     assert (
         f"sandbox_workspace_write.network_access={expected_network}" in overrides
@@ -785,13 +784,13 @@ def test_codex_optimizer_cli_forwards_network_and_web_search(
     )
     commands = []
 
-    def fake_run(command, **_kwargs):
+    def fake_capture(command, **_kwargs):
         commands.append(command)
         output_path = command[command.index("--output-last-message") + 1]
         Path(output_path).write_text("ok", encoding="utf-8")
-        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+        return 0, "", ""
 
-    monkeypatch.setattr(codex_backend.subprocess, "run", fake_run)
+    monkeypatch.setattr(codex_backend, "run_with_file_capture", fake_capture)
 
     response, _usage = codex_backend._run_codex_exec(
         model="test-model",

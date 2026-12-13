@@ -5,6 +5,16 @@ import os
 import re
 
 _SAFE_TASK_ID = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+_WINDOWS_EXTENDED_PREFIX = "\\\\?\\"
+
+
+def _comparison_path(path: str) -> str:
+    resolved = os.path.realpath(path)
+    if resolved.startswith(_WINDOWS_EXTENDED_PREFIX + "UNC\\"):
+        resolved = "\\\\" + resolved[len(_WINDOWS_EXTENDED_PREFIX + "UNC\\"):]
+    elif resolved.startswith(_WINDOWS_EXTENDED_PREFIX):
+        resolved = resolved[len(_WINDOWS_EXTENDED_PREFIX):]
+    return os.path.normcase(os.path.abspath(resolved))
 
 
 def is_safe_task_id(task_id: str) -> bool:
@@ -36,9 +46,9 @@ def confined_task_output_dir(
         predictions,
         task_output_segment(task_id, map_unsafe=map_unsafe),
     )
-    if os.path.commonpath(
-        [os.path.realpath(predictions), os.path.realpath(destination)]
-    ) != os.path.realpath(predictions):
+    predictions_path = _comparison_path(predictions)
+    destination_path = _comparison_path(destination)
+    if os.path.commonpath([predictions_path, destination_path]) != predictions_path:
         raise ValueError(f"task output escapes predictions: {destination!r}")
     return destination
 
@@ -47,8 +57,8 @@ def confined_legacy_task_output_dir(out_root: str, task_id: str) -> str:
     """Return an existing raw-id task directory without allowing an escape."""
     predictions = os.path.join(os.path.abspath(out_root), "predictions")
     destination = os.path.join(predictions, str(task_id))
-    if os.path.commonpath(
-        [os.path.realpath(predictions), os.path.realpath(destination)]
-    ) != os.path.realpath(predictions):
+    predictions_path = _comparison_path(predictions)
+    destination_path = _comparison_path(destination)
+    if os.path.commonpath([predictions_path, destination_path]) != predictions_path:
         raise ValueError(f"legacy task output escapes predictions: {destination!r}")
     return destination

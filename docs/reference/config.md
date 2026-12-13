@@ -99,6 +99,8 @@ winner. Prefer `thinking_mode`; use `disabled` when you need the field sent.
 | `model.optimizer_qwen_chat_*` / `model.target_qwen_chat_*` | Per-role Qwen overrides, including `*_qwen_chat_thinking_mode` |
 | `model.minimax_*` | MiniMax `region`, `base_url`, `api_key`, shared `minimax_model`, `temperature`, `timeout_seconds`, `max_tokens`, and `enable_thinking`; `minimax_model` applies when MiniMax is the target |
 | `model.codex_exec_*` | Codex path, sandbox, profile, SDK mode, reasoning, network/search, and approval policy; see compatibility notes below |
+| `model.codex_exec_app_server` | Reuse persistent `codex app-server --stdio` workers instead of starting one CLI process per call |
+| `model.codex_exec_app_server_workers` | Maximum persistent Codex app-server processes, default `4` |
 | `model.claude_code_exec_*` | Claude path, profile, SDK mode, effort, and thinking-token cap |
 | `model.codex_trace_to_optimizer` | When `true` (default) and target is `codex_exec`, inject the agent's codex trace steps into the reflection prompt |
 | `model.claude_trace_to_optimizer` | When `true` (default) and target is `claude_code_exec`, inject the agent's claude trace steps into the reflection prompt |
@@ -134,6 +136,21 @@ the Codex sandbox is `workspace-write`; it cannot restrict
 `danger-full-access`. `model.codex_exec_web_search` independently selects live
 web search when true and disables web search when false. These settings are
 forwarded consistently to both SDK and CLI execution paths.
+
+Persistent Codex app-server mode creates a new ephemeral thread for every model
+call, preserving per-call context isolation while amortizing process startup.
+The optimizer and `codex_exec` target share the same bounded worker pool. Target
+threads receive the per-task workspace as their working directory while the
+worker process keeps a stable project root.
+SearchQA places skill, context, question, and response-format instructions
+directly in the target prompt, so it does not depend on a shell tool reading
+workspace files.
+It is disabled by default because the app-server transport is experimental.
+When enabled, a failed app-server call falls back to the existing one-shot
+`codex exec` path. Named Codex profiles currently use the one-shot path.
+App-server command, reasoning, and message events are rendered into the same
+marker trace used by the CLI path, and both transports record reported target
+token usage through the same tracker.
 
 > [!WARNING]
 > `danger-full-access` grants the Codex process unrestricted filesystem access.
@@ -175,6 +192,7 @@ forwarded consistently to both SDK and CLI execution paths.
 | `optimizer.slow_update_gate_with_selection` | bool | `false` | Gate slow-update guidance on the selection split (paper setting: `true`); `false` writes it unconditionally and re-measures the current skill with one selection rollout per epoch boundary |
 | `optimizer.longitudinal_pair_policy` | str | `mixed` | `mixed`, `changed`, or `unchanged` |
 | `optimizer.longitudinal_traj_char_budget` | int | `0` | Total characters of the trajectories shown to the slow update and meta skill; `0` shows them in full, `>0` middle-clips the longest ones to a common cap |
+| `gradient.reflection_traj_char_budget` | int | `0` | Per-trajectory character budget for normal reflection; `0` is off, `>0` preserves the beginning and end with a marked middle omission |
 | `optimizer.longitudinal_parse_retries` | int | `0` | Extra slow-update / meta-skill calls when the answer has no parsable content; a failed call is not retried |
 | `optimizer.use_meta_skill` | bool | `true` | Cross-epoch optimizer memory |
 | `optimizer.use_skill_aware_reflection` | bool | `false` | Enable skill-defect vs execution-lapse routing |
@@ -194,6 +212,11 @@ forwarded consistently to both SDK and CLI execution paths.
 | `evaluation.sel_env_num` | int | `0` | Selection size; `0` uses the full split |
 | `evaluation.test_env_num` | int | `0` | Test size; `0` uses the full split |
 | `evaluation.eval_test` | bool | `true` | Run final test evaluation |
+| `evaluation.eval_cache` | bool | `false` | Opt in to reusing stochastic agent evaluation samples |
+| `evaluation.eval_cache_dir` | str | empty | Cache directory; empty uses `<out_root>/eval_cache` |
+| `evaluation.sequential_validation` | bool | `false` | Probe candidate first and skip the remainder when clearly weak |
+| `evaluation.parallel_test_suites` | bool | `false` | Run distinct baseline/best/final test suites concurrently |
+| `evaluation.max_concurrent_requests` | int | `0` | Process-wide target-call cap; `0` is unlimited |
 
 ## Environment (`env`)
 
@@ -208,6 +231,7 @@ forwarded consistently to both SDK and CLI execution paths.
 | `env.data_path` | str | empty | Raw data path for ratio mode |
 | `env.split_output_dir` | str | empty | Optional materialized split output |
 | `env.exec_timeout` | int | `120` | Per-task timeout in seconds |
+| `env.rollout_microbatch_size` | int | `1` | SearchQA independent items answered per target model call |
 | `env.out_root` | str | generated by the train/eval CLIs | Output directory |
 
 Benchmark-specific `env` keys are passed through to the adapter.

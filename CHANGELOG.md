@@ -7,6 +7,52 @@ All notable changes to SkillOpt are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
+- **Reflection prompt compaction.** Identical target system prompts and
+  spreadsheet previews are injected once per minibatch. Optional
+  `gradient.reflection_traj_char_budget` middle-clips oversized trajectories
+  while preserving both ends. The network-free measurement is
+  `benchmarks/bench_reflection_prompt.py`.
+- **Persistent Codex app-server workers.** Opt in with
+  `model.codex_exec_app_server: true` to amortize Codex CLI startup across
+  calls. The optimizer and `codex_exec` target share a bounded pool configured
+  with `model.codex_exec_app_server_workers`; target threads use per-task
+  workspaces while preserving a stable worker root. Each request uses a fresh
+  ephemeral thread, and failures fall back to the existing one-shot
+  `codex exec` path. Startup measurements are in
+  `benchmarks/bench_codex_app_server.py`.
+- **Trace and token parity for Codex target transports.** App-server command,
+  reasoning, and message events are rendered into the existing Codex trace
+  format, and CLI `tokens used` reports flow through the same tracker. SearchQA
+  inlines skill/context/question text into target prompts, removing the
+  platform-dependent shell read of `task.md`.
+- **SearchQA rollout micro-batching.** Opt in with
+  `env.rollout_microbatch_size > 1` to answer independent questions in one model
+  request. Malformed or incomplete responses fall back to individual rollouts.
+  The repeated real-data benchmark is
+  `benchmarks/bench_searchqa_rollout.py`.
+- **Process-wide target request budget.** `evaluation.max_concurrent_requests`
+  caps target-call slots across parallel suites and task workers. Zero preserves
+  the previous unlimited behavior.
+- **Concurrent final test suites.** Enable
+  `evaluation.parallel_test_suites: true` to run independent baseline, best, and
+  final test suites concurrently up to `evaluation.test_suite_workers`.
+  Identical skill documents are deduplicated and their summaries reused. The
+  network-free comparison is `benchmarks/bench_parallel_test_suites.py`.
+- **Sequential validation with probabilistic early rejection.** Opt in with
+  `evaluation.sequential_validation: true`. A deterministic probe subset is run
+  first; when its one-sided confidence upper bound cannot beat the current
+  skill, the remaining selection items are skipped. Promising candidates still
+  receive the full validation score. Probe size, confidence, and minimum sample
+  size are configurable. The second network-free benchmark is
+  `benchmarks/bench_sequential_validation.py`.
+- **Persistent evaluation rollout cache.** Identical evaluation task sets and
+  skill documents can reuse cached result rows. Caching is now opt-in with
+  `evaluation.eval_cache: true` because agent rollouts are stochastic.
+  Concurrent misses for one key share a single loader. The summary reports hits,
+  misses, coalesced waiters, bypasses, loader calls, and write failures. The key
+  includes task content, skill, seed, model, and rollout environment while
+  excluding training orchestration switches. A network-free benchmark is
+  available at `benchmarks/bench_eval_cache.py`.
 - **Slow-update / meta-skill input budget and parse retries** (both off by
   default). `optimizer.longitudinal_traj_char_budget` caps the total characters of
   the trajectories in the longitudinal comparison: short trajectories stay whole and
@@ -154,6 +200,12 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- Codex CLI capture no longer waits for plugin/MCP descendants that inherit
+  stdout or stderr. The main `codex exec` process can exit after writing its
+  last message while a descendant still holds a pipe open; pipe capture then
+  blocked every successful rollout until the task timeout. Target and optimizer
+  CLI calls now capture output through temporary files and retain timeout
+  diagnostics.
 - OfficeQA matches a negative number written with a Unicode minus sign
   (U+2212) against its hyphen-minus form. PDF-extracted tables often write
   `−5.2` with U+2212, which normalized differently from the gold `-5.2`, so a

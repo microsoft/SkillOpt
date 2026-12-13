@@ -18,6 +18,8 @@ model:
   codex_exec_network_access: null
   codex_exec_web_search: null
   codex_exec_approval_policy: ""
+  codex_exec_app_server: false       # Reuse persistent workers for optimizer and target exec
+  codex_exec_app_server_workers: 4
   claude_code_exec_path: claude
   claude_code_exec_profile: ""
   claude_code_exec_use_sdk: auto
@@ -89,6 +91,7 @@ gradient:
   merge_batch_size: 8
   analyst_workers: 16
   failure_only: false
+  reflection_traj_char_budget: 0  # 0 = full trajectory; >0 keeps head/tail within this budget
 
 optimizer:
   learning_rate: 4          # max edits per step (edit_budget)
@@ -112,6 +115,15 @@ evaluation:
   sel_env_num: 0
   test_env_num: 0
   eval_test: true
+  eval_cache: false     # Agent rollouts are stochastic; opt in only when reuse is intended
+  eval_cache_dir: ""    # blank = <out_root>/eval_cache; set a shared path to reuse across runs
+  sequential_validation: false  # Probe first, then skip the remainder for clearly weak candidates
+  sequential_probe_fraction: 0.2
+  sequential_min_items: 20
+  sequential_confidence: 0.95
+  parallel_test_suites: false  # Run baseline/best/final test suites concurrently
+  test_suite_workers: 3
+  max_concurrent_requests: 0    # Process-wide target-call cap; 0 keeps the old behavior
 
 env:
   name: ""

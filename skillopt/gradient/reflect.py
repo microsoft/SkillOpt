@@ -66,6 +66,21 @@ def _clip_text(value, limit: int | None = None) -> str:
     return str(value)
 
 
+def _middle_clip(text: str, limit: int | None) -> str:
+    """Keep both ends of an oversized trajectory within a character budget."""
+    if not limit or int(limit) <= 0 or len(text) <= int(limit):
+        return text
+    budget = int(limit)
+    omitted = len(text) - budget
+    marker = f"\n\n...[middle omitted: {omitted} characters]...\n\n"
+    if budget <= len(marker) + 2:
+        return text[:budget]
+    remaining = budget - len(marker)
+    head = (remaining + 1) // 2
+    tail = remaining // 2
+    return text[:head] + marker + text[-tail:]
+
+
 def fmt_trajectory(
     conversation: list[dict],
     max_chars: int | None = None,
@@ -148,6 +163,8 @@ def _task_output_dir(prediction_dir: str, task_id: str) -> str | None:
 def fmt_minibatch_trajectories(
     items: list[dict],
     prediction_dir: str,
+    *,
+    max_chars_per_trajectory: int | None = None,
 ) -> str:
     """Format multiple trajectories for minibatch analyst consumption.
 
@@ -172,6 +189,8 @@ def fmt_minibatch_trajectories(
         Formatted text with all trajectories separated by ``---``.
     """
     parts: list[str] = []
+    seen_system_prompts: dict[str, int] = {}
+    seen_previews: dict[str, int] = {}
     for idx, item in enumerate(items, 1):
         tid = str(item["id"])
         task_dir = _task_output_dir(prediction_dir, tid)
@@ -211,10 +230,19 @@ def fmt_minibatch_trajectories(
                 with open(prompt_path) as f:
                     target_prompt = f.read()
         if target_prompt:
-            header += (
-                f"\n#### Target System Prompt\n"
-                f"{target_prompt}\n"
-            )
+            normalized_prompt = target_prompt.strip()
+            first_idx = seen_system_prompts.get(normalized_prompt)
+            if first_idx is not None:
+                header += (
+                    f"\n#### Target System Prompt\n"
+                    f"Identical to Trajectory {first_idx}; omitted.\n"
+                )
+            else:
+                seen_system_prompts[normalized_prompt] = idx
+                header += (
+                    f"\n#### Target System Prompt\n"
+                    f"{target_prompt}\n"
+                )
 
         user_prompt = item.get("target_user_prompt", "")
         if not user_prompt:
@@ -268,12 +296,26 @@ def fmt_minibatch_trajectories(
                 with open(preview_path) as f:
                     preview = f.read()
         if preview:
-            header += (
-                f"\n#### Spreadsheet Preview\n"
-                f"{preview}\n"
-            )
+            normalized_preview = preview.strip()
+            first_idx = seen_previews.get(normalized_preview)
+            if first_idx is not None:
+                header += (
+                    f"\n#### Spreadsheet Preview\n"
+                    f"Identical to Trajectory {first_idx}; omitted.\n"
+                )
+            else:
+                seen_previews[normalized_preview] = idx
+                header += (
+                    f"\n#### Spreadsheet Preview\n"
+                    f"{preview}\n"
+                )
 
-        parts.append(header + "\n" + traj_text)
+        parts.append(
+            _middle_clip(
+                header + "\n" + traj_text,
+                max_chars_per_trajectory,
+            )
+        )
 
     return "\n\n---\n\n".join(parts)
 
@@ -318,6 +360,7 @@ def run_error_analyst_minibatch(
     meta_skill_context: str = "",
     update_mode: str = "patch",
     skill_aware_reflection: bool = False,
+    trajectory_char_budget: int = 0,
 ) -> dict | None:
     """Analyze a minibatch of failed trajectories in one optimizer call.
 
@@ -353,7 +396,11 @@ def run_error_analyst_minibatch(
     if skill_aware_reflection and not is_full_rewrite_minibatch_mode(mode):
         actual_system = augment_error_prompt(actual_system)
 
-    trajectories_text = fmt_minibatch_trajectories(items, prediction_dir)
+    trajectories_text = fmt_minibatch_trajectories(
+        items,
+        prediction_dir,
+        max_chars_per_trajectory=trajectory_char_budget or None,
+    )
     if not trajectories_text.strip():
         return None
 
@@ -428,6 +475,7 @@ def run_success_analyst_minibatch(
     update_mode: str = "patch",
     skill_aware_reflection: bool = False,
     emit_appendix_notes: bool = True,
+    trajectory_char_budget: int = 0,
 ) -> dict | None:
     """Analyze a minibatch of successful trajectories in one optimizer call.
 
@@ -453,7 +501,11 @@ def run_success_analyst_minibatch(
     if sa_emit and not is_full_rewrite_minibatch_mode(mode):
         actual_system = augment_success_prompt(actual_system)
 
-    trajectories_text = fmt_minibatch_trajectories(items, prediction_dir)
+    trajectories_text = fmt_minibatch_trajectories(
+        items,
+        prediction_dir,
+        max_chars_per_trajectory=trajectory_char_budget or None,
+    )
     if not trajectories_text.strip():
         return None
 
@@ -545,6 +597,7 @@ def run_minibatch_reflect(
     update_mode: str = "patch",
     skill_aware_reflection: bool | None = None,
     skill_aware_appendix_source: str | None = None,
+    trajectory_char_budget: int = 0,
 ) -> list[dict | None]:
     """Full minibatch reflect stage: group → parallel optimizer calls → patches.
 
@@ -643,6 +696,7 @@ def run_minibatch_reflect(
             meta_skill_context=meta_skill_context,
             update_mode=update_mode,
             skill_aware_reflection=skill_aware_reflection,
+            trajectory_char_budget=trajectory_char_budget,
         )
         return f"minibatch_fail_{idx:03d}", patch
 
@@ -657,6 +711,7 @@ def run_minibatch_reflect(
             update_mode=update_mode,
             skill_aware_reflection=skill_aware_reflection,
             emit_appendix_notes=(skill_aware_appendix_source != "failure_only"),
+            trajectory_char_budget=trajectory_char_budget,
         )
         return f"minibatch_succ_{idx:03d}", patch
 

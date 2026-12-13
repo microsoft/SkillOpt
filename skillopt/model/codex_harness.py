@@ -27,6 +27,8 @@ from skillopt.model.copilot_backend import (
     build_copilot_subprocess_env,
     parse_copilot_jsonl,
 )
+from skillopt.model.request_budget import target_request_slot
+from skillopt.model.subprocess_capture import run_with_file_capture
 
 ANSWER_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -43,6 +45,10 @@ ANSWER_SCHEMA: dict[str, Any] = {
     "required": ["final_response", "final_answer"],
     "additionalProperties": False,
 }
+
+
+def _default_working_directory() -> str:
+    return os.environ.get("CODEX_WORKING_DIRECTORY", os.getcwd())
 
 
 def render_skill_md(
@@ -251,6 +257,105 @@ def _build_codex_trace_summary(raw: str, response: str) -> str:
     if tokens_used:
         parts.append(f"- tokens used: {tokens_used}")
     return "\n".join(parts)
+
+
+def _extract_codex_cli_usage(raw: str) -> dict[str, int]:
+    """Return the final usage block from Codex CLI JSONL, if present."""
+    for line in reversed((raw or "").splitlines()):
+        try:
+            event = json.loads(line)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(event, dict) or event.get("type") != "turn.completed":
+            continue
+        usage = event.get("usage", {}) or {}
+        prompt_tokens = int(usage.get("input_tokens", 0) or 0)
+        completion_tokens = int(usage.get("output_tokens", 0) or 0)
+        return {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        }
+    lines = (raw or "").splitlines()
+    for index in range(len(lines) - 1, 0, -1):
+        if lines[index - 1].strip().lower() != "tokens used":
+            continue
+        raw_total = lines[index].strip().replace(",", "")
+        try:
+            total = int(raw_total)
+        except ValueError:
+            continue
+        return {
+            "prompt_tokens": 0,
+            "completion_tokens": total,
+            "total_tokens": total,
+        }
+    return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+
+
+def _format_codex_cli_json_trace(
+    raw: str,
+    *,
+    prompt: str,
+    response: str,
+    sandbox: str,
+    reasoning_effort: str,
+) -> str:
+    """Convert Codex CLI JSONL events into the shared marker trace format."""
+    lines = [f"sandbox: {sandbox}"]
+    if reasoning_effort:
+        lines.append(f"reasoning effort: {reasoning_effort}")
+    lines.extend(["user", prompt.strip()])
+    usage = _extract_codex_cli_usage(raw)
+    for raw_line in raw.splitlines():
+        try:
+            event = json.loads(raw_line)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(event, dict) or event.get("type") != "item.completed":
+            continue
+        item = event.get("item", {}) or {}
+        item_type = str(item.get("type", "") or "")
+        if item_type in {"agent_message", "agentMessage"}:
+            text = str(item.get("text", "") or "").strip()
+            if text:
+                lines.extend(["codex", text])
+        elif item_type in {"command_execution", "commandExecution"}:
+            status = str(item.get("status", "") or "")
+            outcome = "succeeded" if status == "completed" else status or "unknown"
+            lines.extend(
+                [
+                    "exec",
+                    str(item.get("command", "") or ""),
+                    outcome,
+                ]
+            )
+            output = str(
+                item.get("aggregated_output", item.get("aggregatedOutput", "")) or ""
+            ).strip()
+            if output:
+                lines.append(output)
+        elif item_type == "reasoning":
+            text = str(item.get("text", "") or item.get("summary", "") or "").strip()
+            if text:
+                lines.extend(["codex", f"[reasoning]\n{text}"])
+    if not any(line == "codex" for line in lines):
+        lines.extend(["codex", response.strip()])
+    lines.extend(["tokens used", str(usage["total_tokens"])])
+    return "\n".join(lines).strip() + "\n"
+
+
+def _record_codex_rollout_usage(usage: dict[str, int]) -> None:
+    try:
+        from skillopt.model import codex_backend as _codex
+
+        _codex.tracker.record(
+            "rollout",
+            int(usage.get("prompt_tokens", 0) or 0),
+            int(usage.get("completion_tokens", 0) or 0),
+        )
+    except Exception:
+        pass
 
 
 def _build_claude_trace_summary(raw: str, response: str) -> str:
@@ -1366,10 +1471,36 @@ def _run_codex_cli_exec(
     sandbox: str | None = None,
 ) -> tuple[str, str]:
     config = get_codex_exec_config()
+    if config.get("app_server") and not config.get("profile") and not data_dirs:
+        try:
+            from skillopt.model.codex_app_server import run_codex_app_turn
+
+            attachments = [{"path": image} for image in images or []]
+            response, usage, raw = run_codex_app_turn(
+                model=model,
+                prompt=prompt,
+                attachments=attachments,
+                output_schema=None,
+                effort=str(config.get("reasoning_effort") or "") or None,
+                timeout=timeout,
+                cwd=work_dir,
+                worker_cwd=_default_working_directory(),
+                include_trace=True,
+            )
+            _record_codex_rollout_usage(usage)
+            return response, raw
+        except Exception as exc:  # noqa: BLE001
+            warnings.warn(
+                f"Codex app-server target call failed; falling back to codex exec: {exc}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
     last_message_path = os.path.join(work_dir, "codex_last_message.txt")
     cmd = [
         str(config["path"]),
         "exec",
+        "--json",
         "--skip-git-repo-check",
         "--color",
         "never",
@@ -1404,14 +1535,10 @@ def _run_codex_cli_exec(
     cmd.extend(["--output-last-message", last_message_path, "-"])
 
     try:
-        proc = subprocess.run(
+        returncode, stdout, stderr = run_with_file_capture(
             cmd,
             cwd=work_dir,
-            input=prompt,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
+            input_text=prompt,
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
@@ -1422,25 +1549,26 @@ def _run_codex_cli_exec(
             raw = f"{raw}\n[stderr]\n{stderr}" if raw else stderr
         _persist_codex_artifacts(work_dir, raw, "")
         raise
-    try:
-        from skillopt.model import azure_openai as _openai
-        _openai.tracker.record("rollout", 0, 0)
-    except Exception:
-        pass
-    stdout = proc.stdout or ""
-    stderr = proc.stderr or ""
+    usage = _extract_codex_cli_usage(stdout)
+    _record_codex_rollout_usage(usage)
     last_message = ""
     if os.path.exists(last_message_path):
         with open(last_message_path, encoding="utf-8") as f:
             last_message = f.read()
-    raw = stdout
+    raw = _format_codex_cli_json_trace(
+        stdout,
+        prompt=prompt,
+        response=last_message,
+        sandbox=actual_sandbox,
+        reasoning_effort=reasoning_effort,
+    )
     if stderr:
         raw = f"{raw}\n[stderr]\n{stderr}" if raw else stderr
-    if proc.returncode != 0:
+    if returncode != 0:
         _persist_codex_artifacts(work_dir, raw, last_message)
         detail = (stderr or stdout).strip()
         raise RuntimeError(
-            f"codex exec failed with exit code {proc.returncode}: {detail[:4000]}"
+            f"codex exec failed with exit code {returncode}: {detail[:4000]}"
         )
     return last_message, raw
 
@@ -2013,49 +2141,50 @@ def run_target_exec(
     full_auto: bool | None = None,
     allow_file_edits: bool = False,
 ) -> tuple[str, str]:
-    backend = get_target_backend()
-    if backend == "codex_exec":
-        return run_codex_exec(
-            work_dir=work_dir,
-            prompt=prompt,
-            model=model,
-            timeout=timeout,
-            images=images,
-            data_dirs=data_dirs,
-            sandbox=sandbox,
-            full_auto=full_auto,
-        )
-    if backend == "claude_code_exec":
-        return run_claude_code_exec(
-            work_dir=work_dir,
-            prompt=prompt,
-            model=model,
-            timeout=timeout,
-            images=images,
-            data_dirs=data_dirs,
-            allowed_tools=allowed_tools,
-            permission_mode=permission_mode,
-            allow_file_edits=allow_file_edits,
-        )
-    if backend == "cursor_exec":
-        return run_cursor_exec(
-            work_dir=work_dir,
-            prompt=prompt,
-            model=model,
-            timeout=timeout,
-            images=images,
-            data_dirs=data_dirs,
-            sandbox=sandbox,
-            allow_file_edits=allow_file_edits,
-        )
-    if backend == "copilot_exec":
-        return run_copilot_exec(
-            work_dir=work_dir,
-            prompt=prompt,
-            model=model,
-            timeout=timeout,
-            images=images,
-            data_dirs=data_dirs,
-            allow_file_edits=allow_file_edits,
-        )
-    raise ValueError(f"Unsupported exec backend: {backend}")
+    with target_request_slot():
+        backend = get_target_backend()
+        if backend == "codex_exec":
+            return run_codex_exec(
+                work_dir=work_dir,
+                prompt=prompt,
+                model=model,
+                timeout=timeout,
+                images=images,
+                data_dirs=data_dirs,
+                sandbox=sandbox,
+                full_auto=full_auto,
+            )
+        if backend == "claude_code_exec":
+            return run_claude_code_exec(
+                work_dir=work_dir,
+                prompt=prompt,
+                model=model,
+                timeout=timeout,
+                images=images,
+                data_dirs=data_dirs,
+                allowed_tools=allowed_tools,
+                permission_mode=permission_mode,
+                allow_file_edits=allow_file_edits,
+            )
+        if backend == "cursor_exec":
+            return run_cursor_exec(
+                work_dir=work_dir,
+                prompt=prompt,
+                model=model,
+                timeout=timeout,
+                images=images,
+                data_dirs=data_dirs,
+                sandbox=sandbox,
+                allow_file_edits=allow_file_edits,
+            )
+        if backend == "copilot_exec":
+            return run_copilot_exec(
+                work_dir=work_dir,
+                prompt=prompt,
+                model=model,
+                timeout=timeout,
+                images=images,
+                data_dirs=data_dirs,
+                allow_file_edits=allow_file_edits,
+            )
+        raise ValueError(f"Unsupported exec backend: {backend}")

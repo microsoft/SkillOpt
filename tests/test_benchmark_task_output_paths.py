@@ -6,6 +6,7 @@ import os
 import pytest
 
 from skillopt.envs.task_output import (
+    _comparison_path,
     confined_task_output_dir,
     task_output_segment,
 )
@@ -127,6 +128,11 @@ def test_confined_task_output_dir_rejects_symlink_escape(tmp_path):
 
     with pytest.raises(ValueError, match="escapes predictions"):
         confined_task_output_dir(str(tmp_path / "out"), "task-1")
+
+
+def test_comparison_path_removes_windows_extended_prefix():
+    assert _comparison_path(r"\\?\C:\work") == _comparison_path(r"C:\work")
+    assert _comparison_path(r"\\?\UNC\server\share") == r"\\server\share"
 
 
 def _write_rollout_outputs(task_dir, *, conversation=None, system_prompt=None, preview=None):
