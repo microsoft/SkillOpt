@@ -50,3 +50,22 @@ def test_process_one_scores_a_numeric_gold_answer(tmp_path, monkeypatch):
 
     assert row["gold_answers"] == ["1776"]
     assert row["hard"] == 1
+
+
+def test_exec_target_prompt_inlines_task_without_tool_reads(tmp_path, monkeypatch):
+    monkeypatch.setattr(rollout, "is_target_exec_backend", lambda: True)
+    monkeypatch.setattr(rollout, "prepare_workspace", lambda **_kwargs: None)
+    prompts = []
+
+    def fake_run_target_exec(**kwargs):
+        prompts.append(kwargs["prompt"])
+        return "<answer>Paris</answer>", "trace"
+
+    monkeypatch.setattr(rollout, "run_target_exec", fake_run_target_exec)
+
+    row = rollout.process_one(dict(ITEM), str(tmp_path), "# Use context")
+
+    assert row["hard"] == 1
+    assert "Paris is the capital." in prompts[0]
+    assert "What is the capital of France?" in prompts[0]
+    assert "without using tools" in prompts[0]

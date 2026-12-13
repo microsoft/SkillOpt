@@ -18,6 +18,8 @@ model:
   codex_exec_network_access: null
   codex_exec_web_search: null
   codex_exec_approval_policy: ""
+  codex_exec_app_server: false       # Reuse persistent workers for optimizer and target exec
+  codex_exec_app_server_workers: 4
   claude_code_exec_path: claude
   claude_code_exec_profile: ""
   claude_code_exec_use_sdk: auto
