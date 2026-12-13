@@ -270,6 +270,15 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--sel_env_num", type=int)
     p.add_argument("--test_env_num", type=int)
     p.add_argument("--eval_test", type=_BOOL)
+    p.add_argument("--eval_cache", type=_BOOL)
+    p.add_argument("--eval_cache_dir", type=str)
+    p.add_argument("--sequential_validation", type=_BOOL)
+    p.add_argument("--sequential_probe_fraction", type=float)
+    p.add_argument("--sequential_min_items", type=int)
+    p.add_argument("--sequential_confidence", type=float)
+    p.add_argument("--parallel_test_suites", type=_BOOL)
+    p.add_argument("--test_suite_workers", type=int)
+    p.add_argument("--max_concurrent_requests", type=int)
     p.add_argument("--use_gate", type=_BOOL)
     p.add_argument("--gate_metric", type=str.lower, choices=["hard", "soft", "mixed"])
     p.add_argument("--gate_mixed_weight", type=float)
@@ -279,6 +288,7 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--max_api_workers", type=int)
     p.add_argument("--analyst_workers", type=int)
     p.add_argument("--failure_only", type=_BOOL)
+    p.add_argument("--reflection_traj_char_budget", type=int)
     p.add_argument("--minibatch_size", type=int)
     p.add_argument("--skill_update_mode", type=str,
                    choices=[
@@ -504,6 +514,7 @@ _LEGACY_TO_STRUCTURED: dict[str, str] = {
     "merge_batch_size": "gradient.merge_batch_size",
     "analyst_workers": "gradient.analyst_workers",
     "failure_only": "gradient.failure_only",
+    "reflection_traj_char_budget": "gradient.reflection_traj_char_budget",
     "edit_budget": "optimizer.learning_rate",
     "min_edit_budget": "optimizer.min_learning_rate",
     "lr_scheduler": "optimizer.lr_scheduler",
@@ -527,6 +538,15 @@ _LEGACY_TO_STRUCTURED: dict[str, str] = {
     "sel_env_num": "evaluation.sel_env_num",
     "test_env_num": "evaluation.test_env_num",
     "eval_test": "evaluation.eval_test",
+    "eval_cache": "evaluation.eval_cache",
+    "eval_cache_dir": "evaluation.eval_cache_dir",
+    "sequential_validation": "evaluation.sequential_validation",
+    "sequential_probe_fraction": "evaluation.sequential_probe_fraction",
+    "sequential_min_items": "evaluation.sequential_min_items",
+    "sequential_confidence": "evaluation.sequential_confidence",
+    "parallel_test_suites": "evaluation.parallel_test_suites",
+    "test_suite_workers": "evaluation.test_suite_workers",
+    "max_concurrent_requests": "evaluation.max_concurrent_requests",
     "env": "env.name",
     "skill_init": "env.skill_init",
     "out_root": "env.out_root",

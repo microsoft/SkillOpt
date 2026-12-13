@@ -123,6 +123,34 @@ All notable changes to SkillOpt are documented here. This project adheres to
   in #138).
 - End-to-end wiring for the documented reflection `--preferences` option
   (thanks @AKhozya, #131).
+- **Reflection prompt compaction.** Identical target system prompts and
+  spreadsheet previews are injected once per minibatch. Optional
+  `gradient.reflection_traj_char_budget` middle-clips oversized trajectories
+  while preserving both ends. The network-free measurement is
+  `benchmarks/bench_reflection_prompt.py`.
+- **Process-wide target request budget.** `evaluation.max_concurrent_requests`
+  caps target-call slots across parallel suites and task workers. Zero preserves
+  the previous unlimited behavior.
+- **Concurrent final test suites.** Enable
+  `evaluation.parallel_test_suites: true` to run independent baseline, best, and
+  final test suites concurrently up to `evaluation.test_suite_workers`.
+  Identical skill documents are deduplicated and their summaries reused. The
+  network-free comparison is `benchmarks/bench_parallel_test_suites.py`.
+- **Sequential validation with probabilistic early rejection.** Opt in with
+  `evaluation.sequential_validation: true`. A deterministic probe subset is run
+  first; when its one-sided confidence upper bound cannot beat the current
+  skill, the remaining selection items are skipped. Promising candidates still
+  receive the full validation score. Probe size, confidence, and minimum sample
+  size are configurable. The second network-free benchmark is
+  `benchmarks/bench_sequential_validation.py`.
+- **Persistent evaluation rollout cache.** Identical evaluation task sets and
+  skill documents can reuse cached result rows. Caching is now opt-in with
+  `evaluation.eval_cache: true` because agent rollouts are stochastic.
+  Concurrent misses for one key share a single loader. The summary reports hits,
+  misses, coalesced waiters, bypasses, loader calls, and write failures. The key
+  includes task content, skill, seed, model, and rollout environment while
+  excluding training orchestration switches. A network-free benchmark is
+  available at `benchmarks/bench_eval_cache.py`.
 
 ### Changed
 - **SkillOpt-Sleep legacy adoption confinement**: `adopt` now derives allowed

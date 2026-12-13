@@ -156,11 +156,42 @@ evaluation:
   gate_mixed_weight: 0.5         # Soft-score weight when metric=mixed
   use_semantic_density: false    # Optional instruction-density bonus
   eval_test: true                # Run test evaluation after training
+  eval_cache: false              # Opt in to reusing identical evaluation samples
+  eval_cache_dir: ""             # blank = <out_root>/eval_cache
+  sequential_validation: false   # Probe first; skip remainder for weak candidates
+  sequential_probe_fraction: 0.2
+  sequential_min_items: 20
+  sequential_confidence: 0.95
+  parallel_test_suites: false    # Run independent baseline/best/final tests together
+  test_suite_workers: 3          # Maximum concurrent final test suites
+  max_concurrent_requests: 0     # Process-wide target-call cap; 0 = unlimited
 ```
 
 The default and paper-style setting is `use_gate: true`. Setting it to `false`
 still records selection scores but force-accepts every candidate, so it changes
 the optimization semantics and should be reported explicitly.
+
+The evaluation cache is opt-in because agent rollouts are stochastic. When
+enabled, results are keyed by adapter, split, exact task payload, skill, seed,
+and rollout-affecting model/environment configuration. Concurrent misses for one
+key share a single in-flight loader. The cache stores result rows only; a hit
+skips environment construction and does not recreate per-task files.
+
+With sequential validation enabled, each candidate first runs on a seeded probe
+subset. If the probe's one-sided confidence upper bound cannot beat the current
+skill, the remaining validation items are skipped. Promising candidates still
+run the complete selection set, so accepted-candidate scores remain unchanged.
+Because probe and remainder run in separate rollout batches, small validation
+sets can lose more parallel efficiency than early rejection saves. Keep this
+option off for tiny smoke tests. It requires a dataloader-backed environment
+and is disabled when the gate is disabled.
+
+With `parallel_test_suites` enabled, baseline, best, and final test suites run
+concurrently up to `test_suite_workers`. Identical skills are deduplicated first.
+Each suite still uses the environment's normal task-worker pool, so choose the
+suite count conservatively under provider rate limits. `max_concurrent_requests`
+adds a process-wide target-call semaphore across suites and task workers; zero
+preserves the previous unlimited behavior.
 
 ### Environment (Data)
 
