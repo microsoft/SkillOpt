@@ -53,6 +53,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   search setting. An API key echoed in an error body is redacted before the
   text reaches `fail_reason`, and the round deadline is checked again after
   each response.
+- **SearchQA rollout micro-batching.** Opt in with
+  `env.rollout_microbatch_size > 1` to answer independent questions in one model
+  request. Malformed or incomplete responses fall back to individual rollouts.
+  The repeated real-data benchmark is
+  `benchmarks/bench_searchqa_rollout.py`.
 - **SkillOpt-Sleep paired A/B evalkit** (`python -m skillopt_sleep.evalkit`):
   McNemar plus percentile-bootstrap CIs on a fixed task manifest, with
   task-cluster multi-seed inference and seeded null calibration for exact-test

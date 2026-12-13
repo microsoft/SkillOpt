@@ -1,13 +1,10 @@
 """SearchQA environment adapter for ReflACT."""
 from __future__ import annotations
 
-import json
-
 from skillopt.datasets.base import BatchSpec
 from skillopt.envs.base import EnvAdapter
 from skillopt.envs.searchqa.dataloader import SearchQADataLoader
 from skillopt.envs.searchqa.rollout import run_batch
-from skillopt.model import get_target_backend
 
 
 class SearchQAAdapter(EnvAdapter):
@@ -31,6 +28,7 @@ class SearchQAAdapter(EnvAdapter):
         seed: int = 42,
         limit: int = 0,
         max_completion_tokens: int = 16384,
+        rollout_microbatch_size: int = 1,
     ) -> None:
         self.max_turns = max_turns
         self.exec_timeout = exec_timeout
@@ -40,6 +38,7 @@ class SearchQAAdapter(EnvAdapter):
         self.failure_only = failure_only
         self.minibatch_size = minibatch_size
         self.edit_budget = edit_budget
+        self.rollout_microbatch_size = max(1, int(rollout_microbatch_size))
         self.dataloader = SearchQADataLoader(
             split_dir=split_dir,
             data_path=data_path,
@@ -90,6 +89,7 @@ class SearchQAAdapter(EnvAdapter):
             diagnostic_instruction=kwargs.get("diagnostic_instruction", ""),
             diagnostic_trace_context_by_id=kwargs.get("diagnostic_trace_context_by_id"),
             task_timeout=self.exec_timeout,
+            rollout_microbatch_size=self.rollout_microbatch_size,
         )
 
     def get_task_types(self) -> list[str]:

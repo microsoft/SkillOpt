@@ -171,7 +171,13 @@ env:
   split_ratio: "2:1:7"           # train:val:test ratio
   data_path: ""                  # Path to dataset
   exec_timeout: 120              # Per-task timeout (seconds)
+  rollout_microbatch_size: 1     # SearchQA items per model call
 ```
+
+For SearchQA, `env.rollout_microbatch_size` groups independent questions into
+one model request. The default is `1`. Responses must map item IDs to tagged
+answers; malformed or incomplete output automatically falls back to individual
+rollouts.
 
 ## CLI Overrides
 

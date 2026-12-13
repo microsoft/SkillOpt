@@ -180,6 +180,7 @@ _FLATTEN_MAP: dict[str, str] = {
     "env.name": "env",
     "env.skill_init": "skill_init",
     "env.out_root": "out_root",
+    "env.rollout_microbatch_size": "rollout_microbatch_size",
 }
 
 _FLAT_TO_STRUCTURED = {
