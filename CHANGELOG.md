@@ -154,6 +154,10 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- The OpenAI-compatible and Qwen backends raise a permanent HTTP error, such as
+  400 or 401, after one call instead of retrying it five times with backoff.
+  Timeouts, rate limits (408 and 429), server errors (5xx) and connection failures
+  are still retried (thanks @Shizoqua).
 - OfficeQA matches a negative number written with a Unicode minus sign
   (U+2212) against its hyphen-minus form. PDF-extracted tables often write
   `−5.2` with U+2212, which normalized differently from the gold `-5.2`, so a
