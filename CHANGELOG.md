@@ -355,6 +355,13 @@ All notable changes to SkillOpt are documented here. This project adheres to
   task's final answer, scored, and passed to reflection. The call now raises, as
   the `codex_exec`, `cursor_exec` and `copilot_exec` paths already do, and the
   trace of every attempt is still saved (#482).
+- Claude token counts include prompt-cache tokens. Claude reports
+  `input_tokens` without the tokens written to or read from the prompt cache,
+  and Claude Code caches its own system prompt when prompt caching is on, so
+  the `prompt_tokens` that `claude_chat` and the `claude_code_exec` chat calls
+  add to the per-step `tokens` and to `summary.json` were a tiny fraction of
+  the real input. They are now the sum of all three, as `prompt_tokens` already
+  is for the OpenAI backends (#547).
 - Apply Codex executable and sandbox aliases consistently across inherited
   YAML, CLI overrides, training, and eval-only entry points. Codex CLI calls
   now use explicit sandbox and approval settings instead of the retired
