@@ -154,6 +154,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- The OfficeQA `read` and `grep` tools return an observation when the file is
+  missing or is not UTF-8 text. Those errors used to escape the tool loop and end
+  the attempt, so the model never received a message it could act on (thanks @Shizoqua).
 - OfficeQA matches a negative number written with a Unicode minus sign
   (U+2212) against its hyphen-minus form. PDF-extracted tables often write
   `−5.2` with U+2212, which normalized differently from the gold `-5.2`, so a
