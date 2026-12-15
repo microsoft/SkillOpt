@@ -154,6 +154,10 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- The OfficeQA search-query parser keeps a query that contains a comma when the
+  model wrote it as JSON. A single JSON query such as `"Treasury Bulletin, 1941"`
+  was split into `Treasury Bulletin` and `1941`. Only a plain-text reply is split now
+  (thanks @Shizoqua).
 - OfficeQA matches a negative number written with a Unicode minus sign
   (U+2212) against its hyphen-minus form. PDF-extracted tables often write
   `−5.2` with U+2212, which normalized differently from the gold `-5.2`, so a

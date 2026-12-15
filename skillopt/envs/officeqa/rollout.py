@@ -249,7 +249,9 @@ def _extract_search_queries(text: str) -> list[str]:
     if not parsed_queries:
         raw_lines = [line.strip(" -*\t\r\n\"'") for line in raw.splitlines()]
         parsed_queries = [line for line in raw_lines if line]
-    if len(parsed_queries) <= 1 and parsed_queries:
+    # Split a single plain-text query at ; or , only. A JSON list or dict is an
+    # explicit choice of queries, so its items are kept exactly as written.
+    if parsed is None and len(parsed_queries) <= 1 and parsed_queries:
         multi = [part.strip(" \"'") for part in re.split(r"[;,]", parsed_queries[0]) if part.strip(" \"'")]
         if len(multi) > 1:
             parsed_queries = multi
