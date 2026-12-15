@@ -76,7 +76,7 @@ def _col_num2name(n: int) -> str:
 
 def _col_name2num(name: str) -> int:
     num = 0
-    for c in name:
+    for c in name.upper():
         num = num * 26 + (ord(c) - ord("A") + 1)
     return num
 
