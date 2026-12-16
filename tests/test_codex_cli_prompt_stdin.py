@@ -121,14 +121,24 @@ class TestCodexHarnessPromptOverStdin(unittest.TestCase):
         prompt = "line one\nline two\nline three with unicode café"
         calls = []
 
-        def fake_run(cmd, **kwargs):
-            calls.append((list(cmd), dict(kwargs)))
+        def fake_capture(cmd, **kwargs):
+            calls.append(
+                (
+                    list(cmd),
+                    {
+                        "input": kwargs["input_text"],
+                        "encoding": "utf-8",
+                        "errors": "replace",
+                        "text": True,
+                    },
+                )
+            )
             with open(cmd[cmd.index("--output-last-message") + 1], "w", encoding="utf-8") as f:
                 f.write("ok")
-            return _ok_proc_writing([])
+            return 0, "", ""
 
         with tempfile.TemporaryDirectory() as work_dir, \
-             mock.patch.object(codex_harness.subprocess, "run", side_effect=fake_run), \
+             mock.patch.object(codex_harness, "run_with_file_capture", side_effect=fake_capture), \
              mock.patch("skillopt.model.azure_openai.tracker.record"):
             response, _raw = codex_harness._run_codex_cli_exec(
                 work_dir=work_dir, prompt=prompt, model="gpt-5.5", timeout=10

@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 import uuid
+import warnings
 from typing import Any
 from urllib.parse import unquote, urlparse
 
@@ -22,6 +23,7 @@ from skillopt.model.common import (
     CompatToolFunction,
     TokenTracker,
 )
+from skillopt.model.subprocess_capture import run_with_file_capture
 
 CODEX_BIN = os.environ.get("CODEX_EXEC_PATH") or os.environ.get("CODEX_CLI_BIN") or "codex"
 CODEX_PROFILE = os.environ.get("CODEX_EXEC_PROFILE") or os.environ.get("CODEX_PROFILE") or "review"
@@ -289,8 +291,30 @@ def _run_codex_exec(
     output_schema: dict[str, Any] | None,
     timeout: int | None,
 ) -> tuple[str, dict[str, int]]:
+    config = get_codex_exec_config()
+    if config.get("app_server") and not config.get("profile"):
+        try:
+            from skillopt.model.codex_app_server import run_codex_app_turn
+
+            return run_codex_app_turn(
+                model=model,
+                prompt=prompt,
+                attachments=attachments,
+                output_schema=output_schema,
+                effort=REASONING_EFFORT or str(config.get("reasoning_effort") or "") or None,
+                timeout=timeout,
+                cwd=_default_working_directory(),
+            )
+        except Exception as exc:
+            # Experimental app-server transport must never make the existing
+            # one-shot codex exec path unavailable.
+            warnings.warn(
+                f"Codex app-server call failed; falling back to codex exec: {exc}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
     with tempfile.TemporaryDirectory(prefix="skillopt_codex_") as temp_dir:
-        config = get_codex_exec_config()
         output_path = os.path.join(temp_dir, "last_message.txt")
         image_paths = _materialize_attachments(attachments, temp_dir)
         profile = str(config.get("profile") or os.environ.get("CODEX_PROFILE", "")).strip()
@@ -335,20 +359,15 @@ def _run_codex_exec(
 
         command.append("-")
 
-        proc = subprocess.run(
+        returncode, stdout, stderr = run_with_file_capture(
             command,
-            input=prompt,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            capture_output=True,
+            input_text=prompt,
             timeout=timeout,
-            check=False,
         )
 
         usage_info = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         fallback_text = ""
-        for raw_line in proc.stdout.splitlines():
+        for raw_line in stdout.splitlines():
             line = raw_line.strip()
             if not line:
                 continue
@@ -370,8 +389,8 @@ def _run_codex_exec(
         if not last_message:
             last_message = fallback_text.strip()
 
-        if proc.returncode != 0:
-            raise RuntimeError(_extract_error(proc.stdout, proc.stderr))
+        if returncode != 0:
+            raise RuntimeError(_extract_error(stdout, stderr))
         if not last_message:
             raise RuntimeError("Codex returned an empty final message")
         return last_message, usage_info

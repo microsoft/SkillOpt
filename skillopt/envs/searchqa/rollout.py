@@ -140,9 +140,10 @@ def _run_codex_once(
         task_text=task_text,
     )
     prompt = (
-        "Use the `skillopt-target` skill available in this workspace.\n"
-        "Read `task.md` and answer the SearchQA question.\n"
-        "Return the final answer inside <answer>...</answer>."
+        "Solve the SearchQA task below without using tools.\n\n"
+        f"## Skill\n{skill_content.strip()}\n\n"
+        f"{task_text}\n\n"
+        "Return only the final answer inside <answer>...</answer>."
     )
     final_message, raw = run_target_exec(
         work_dir=work_dir,

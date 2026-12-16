@@ -7,6 +7,19 @@ All notable changes to SkillOpt are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
+- **Persistent Codex app-server workers.** Opt in with
+  `model.codex_exec_app_server: true` to amortize Codex CLI startup across
+  calls. The optimizer and `codex_exec` target share a bounded pool configured
+  with `model.codex_exec_app_server_workers`; target threads use per-task
+  workspaces while preserving a stable worker root. Each request uses a fresh
+  ephemeral thread, and failures fall back to the existing one-shot
+  `codex exec` path. Startup measurements are in
+  `benchmarks/bench_codex_app_server.py`.
+- **Trace and token parity for Codex target transports.** App-server command,
+  reasoning, and message events are rendered into the existing Codex trace
+  format, and CLI `tokens used` reports flow through the same tracker. SearchQA
+  inlines skill/context/question text into target prompts, removing the
+  platform-dependent shell read of `task.md`.
 - **Slow-update / meta-skill input budget and parse retries** (both off by
   default). `optimizer.longitudinal_traj_char_budget` caps the total characters of
   the trajectories in the longitudinal comparison: short trajectories stay whole and
@@ -154,6 +167,15 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- Codex CLI capture no longer waits for plugin/MCP descendants that inherit
+  stdout or stderr. The main `codex exec` process can exit after writing its
+  last message while a descendant still holds a pipe open; pipe capture then
+  blocked every successful rollout until the task timeout. Target and optimizer
+  CLI calls now capture output through temporary files and retain timeout
+  diagnostics.
+- A failed app-server target call falls back to the one-shot CLI using the
+  remaining shared timeout budget. If the app-server exhausted the budget, the
+  CLI is not started and cannot extend the call to roughly twice the limit.
 - OfficeQA matches a negative number written with a Unicode minus sign
   (U+2212) against its hyphen-minus form. PDF-extracted tables often write
   `−5.2` with U+2212, which normalized differently from the gold `-5.2`, so a

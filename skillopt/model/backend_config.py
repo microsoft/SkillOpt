@@ -63,6 +63,13 @@ CODEX_EXEC_USE_SDK = os.environ.get("CODEX_EXEC_USE_SDK", "auto")
 CODEX_EXEC_NETWORK_ACCESS = _parse_bool(os.environ.get("CODEX_EXEC_NETWORK_ACCESS"), False)
 CODEX_EXEC_WEB_SEARCH = _parse_bool(os.environ.get("CODEX_EXEC_WEB_SEARCH"), False)
 CODEX_EXEC_APPROVAL_POLICY = os.environ.get("CODEX_EXEC_APPROVAL_POLICY", "never")
+CODEX_EXEC_APP_SERVER = _parse_bool(os.environ.get("CODEX_EXEC_APP_SERVER"), False)
+try:
+    CODEX_EXEC_APP_SERVER_WORKERS = int(
+        os.environ.get("CODEX_EXEC_APP_SERVER_WORKERS", "4")
+    )
+except ValueError:
+    CODEX_EXEC_APP_SERVER_WORKERS = 4
 CLAUDE_CODE_EXEC_PATH = _resolve_cli_path(os.environ.get("CLAUDE_CODE_EXEC_PATH", "claude"))
 CLAUDE_CODE_EXEC_PROFILE = os.environ.get("CLAUDE_CODE_EXEC_PROFILE", "")
 CLAUDE_CODE_EXEC_USE_SDK = os.environ.get("CLAUDE_CODE_EXEC_USE_SDK", "auto")
@@ -100,6 +107,8 @@ _CODEX_EXEC_BASELINE = {
     "network_access": CODEX_EXEC_NETWORK_ACCESS,
     "web_search": CODEX_EXEC_WEB_SEARCH,
     "approval_policy": CODEX_EXEC_APPROVAL_POLICY,
+    "app_server": CODEX_EXEC_APP_SERVER,
+    "app_server_workers": CODEX_EXEC_APP_SERVER_WORKERS,
 }
 _CODEX_EXEC_MUTATED_ENV_KEYS = (
     "CODEX_EXEC_PATH",
@@ -112,6 +121,8 @@ _CODEX_EXEC_MUTATED_ENV_KEYS = (
     "CODEX_EXEC_NETWORK_ACCESS",
     "CODEX_EXEC_WEB_SEARCH",
     "CODEX_EXEC_APPROVAL_POLICY",
+    "CODEX_EXEC_APP_SERVER",
+    "CODEX_EXEC_APP_SERVER_WORKERS",
 )
 _CODEX_EXEC_ENV_BASELINE = {
     key: os.environ[key]
@@ -223,8 +234,10 @@ def configure_codex_exec(
     network_access: bool | str | int | None = None,
     web_search: bool | str | int | None = None,
     approval_policy: str | None = None,
+    app_server: bool | str | int | None = None,
+    app_server_workers: int | str | None = None,
 ) -> None:
-    global CODEX_EXEC_PATH, CODEX_EXEC_SANDBOX, CODEX_EXEC_PROFILE, CODEX_EXEC_REASONING_EFFORT, CODEX_EXEC_USE_SDK, CODEX_EXEC_NETWORK_ACCESS, CODEX_EXEC_WEB_SEARCH, CODEX_EXEC_APPROVAL_POLICY
+    global CODEX_EXEC_PATH, CODEX_EXEC_SANDBOX, CODEX_EXEC_PROFILE, CODEX_EXEC_REASONING_EFFORT, CODEX_EXEC_USE_SDK, CODEX_EXEC_NETWORK_ACCESS, CODEX_EXEC_WEB_SEARCH, CODEX_EXEC_APPROVAL_POLICY, CODEX_EXEC_APP_SERVER, CODEX_EXEC_APP_SERVER_WORKERS
     parsed_network_access = (
         None
         if network_access is None
@@ -234,6 +247,11 @@ def configure_codex_exec(
         None
         if web_search is None
         else _coerce_bool_setting(web_search, name="codex_exec_web_search")
+    )
+    parsed_app_server = (
+        None
+        if app_server is None
+        else _coerce_bool_setting(app_server, name="codex_exec_app_server")
     )
     if path is not None:
         CODEX_EXEC_PATH = _resolve_cli_path(str(path).strip() or "codex")
@@ -270,6 +288,15 @@ def configure_codex_exec(
     if approval_policy is not None:
         CODEX_EXEC_APPROVAL_POLICY = str(approval_policy).strip() or "never"
         os.environ["CODEX_EXEC_APPROVAL_POLICY"] = CODEX_EXEC_APPROVAL_POLICY
+    if parsed_app_server is not None:
+        CODEX_EXEC_APP_SERVER = parsed_app_server
+        os.environ["CODEX_EXEC_APP_SERVER"] = "true" if CODEX_EXEC_APP_SERVER else "false"
+    if app_server_workers is not None:
+        parsed_workers = _parse_int(str(app_server_workers), 4)
+        if parsed_workers < 1:
+            raise ValueError("codex_exec_app_server_workers must be positive")
+        CODEX_EXEC_APP_SERVER_WORKERS = parsed_workers
+        os.environ["CODEX_EXEC_APP_SERVER_WORKERS"] = str(parsed_workers)
 
 
 def _first_nonempty(config: Mapping[str, Any], *keys: str) -> Any:
@@ -282,7 +309,7 @@ def _first_nonempty(config: Mapping[str, Any], *keys: str) -> Any:
 
 def _restore_codex_exec_baseline() -> None:
     """Restore process-start globals and the exact environment-key state."""
-    global CODEX_EXEC_PATH, CODEX_EXEC_SANDBOX, CODEX_EXEC_PROFILE, CODEX_EXEC_REASONING_EFFORT, CODEX_EXEC_USE_SDK, CODEX_EXEC_NETWORK_ACCESS, CODEX_EXEC_WEB_SEARCH, CODEX_EXEC_APPROVAL_POLICY
+    global CODEX_EXEC_PATH, CODEX_EXEC_SANDBOX, CODEX_EXEC_PROFILE, CODEX_EXEC_REASONING_EFFORT, CODEX_EXEC_USE_SDK, CODEX_EXEC_NETWORK_ACCESS, CODEX_EXEC_WEB_SEARCH, CODEX_EXEC_APPROVAL_POLICY, CODEX_EXEC_APP_SERVER, CODEX_EXEC_APP_SERVER_WORKERS
     CODEX_EXEC_PATH = _CODEX_EXEC_BASELINE["path"]
     CODEX_EXEC_SANDBOX = _CODEX_EXEC_BASELINE["sandbox"]
     CODEX_EXEC_PROFILE = _CODEX_EXEC_BASELINE["profile"]
@@ -291,6 +318,8 @@ def _restore_codex_exec_baseline() -> None:
     CODEX_EXEC_NETWORK_ACCESS = _CODEX_EXEC_BASELINE["network_access"]
     CODEX_EXEC_WEB_SEARCH = _CODEX_EXEC_BASELINE["web_search"]
     CODEX_EXEC_APPROVAL_POLICY = _CODEX_EXEC_BASELINE["approval_policy"]
+    CODEX_EXEC_APP_SERVER = _CODEX_EXEC_BASELINE["app_server"]
+    CODEX_EXEC_APP_SERVER_WORKERS = _CODEX_EXEC_BASELINE["app_server_workers"]
     for key in _CODEX_EXEC_MUTATED_ENV_KEYS:
         if key in _CODEX_EXEC_ENV_BASELINE:
             os.environ[key] = _CODEX_EXEC_ENV_BASELINE[key]
@@ -326,6 +355,8 @@ def configure_codex_exec_from_config(config: Mapping[str, Any]) -> None:
         network_access=config.get("codex_exec_network_access"),
         web_search=config.get("codex_exec_web_search"),
         approval_policy=_first_nonempty(config, "codex_exec_approval_policy"),
+        app_server=config.get("codex_exec_app_server"),
+        app_server_workers=config.get("codex_exec_app_server_workers"),
     )
 
 
@@ -340,6 +371,8 @@ def get_codex_exec_config() -> dict[str, str | bool | int]:
         "network_access": CODEX_EXEC_NETWORK_ACCESS,
         "web_search": CODEX_EXEC_WEB_SEARCH,
         "approval_policy": CODEX_EXEC_APPROVAL_POLICY,
+        "app_server": CODEX_EXEC_APP_SERVER,
+        "app_server_workers": CODEX_EXEC_APP_SERVER_WORKERS,
         "empty_response_retries": EXEC_EMPTY_RESPONSE_RETRIES,
     }
 

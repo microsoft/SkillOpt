@@ -59,6 +59,8 @@ _FLATTEN_MAP: dict[str, str] = {
     "model.codex_exec_network_access": "codex_exec_network_access",
     "model.codex_exec_web_search": "codex_exec_web_search",
     "model.codex_exec_approval_policy": "codex_exec_approval_policy",
+    "model.codex_exec_app_server": "codex_exec_app_server",
+    "model.codex_exec_app_server_workers": "codex_exec_app_server_workers",
     "model.claude_code_exec_path": "claude_code_exec_path",
     "model.claude_code_exec_profile": "claude_code_exec_profile",
     "model.claude_code_exec_use_sdk": "claude_code_exec_use_sdk",
