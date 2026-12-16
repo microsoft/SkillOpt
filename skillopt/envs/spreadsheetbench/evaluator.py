@@ -94,6 +94,8 @@ def _generate_cell_names(range_str: str):
     if ":" not in range_str:
         return [range_str]
     (sc, sr), (ec, er) = _parse_range(range_str)
+    sc, ec = sorted((sc, ec))
+    sr, er = sorted((sr, er))
     cols = [_col_num2name(i) for i in range(sc, ec + 1)]
     return [f"{c}{r}" for c in cols for r in range(sr, er + 1)]
 
