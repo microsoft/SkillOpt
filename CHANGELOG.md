@@ -154,6 +154,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- The optimizer's analyst prompts count only the trajectories they show. The
+  `## Failed Trajectories (N total)` and `## Successful Trajectories (N total)`
+  headers used the number of items, but an item with no `conversation.json`, or
+  an empty conversation, is skipped, so the analyst was told it had more evidence
+  than it received. The header now counts the trajectories that are shown (thanks @Shizoqua).
 - OfficeQA matches a negative number written with a Unicode minus sign
   (U+2212) against its hyphen-minus form. PDF-extracted tables often write
   `−5.2` with U+2212, which normalized differently from the gold `-5.2`, so a
