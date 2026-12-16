@@ -40,7 +40,8 @@ SLOW_UPDATE_END = "<!-- SLOW_UPDATE_END -->"
 
 
 def has_slow_update_field(skill: str) -> bool:
-    return SLOW_UPDATE_START in skill and SLOW_UPDATE_END in skill
+    start = skill.find(SLOW_UPDATE_START)
+    return start != -1 and skill.find(SLOW_UPDATE_END, start + len(SLOW_UPDATE_START)) != -1
 
 
 def inject_empty_slow_update_field(skill: str) -> str:
@@ -55,10 +56,12 @@ def inject_empty_slow_update_field(skill: str) -> str:
 
 def extract_slow_update_field(skill: str) -> str:
     start = skill.find(SLOW_UPDATE_START)
-    end = skill.find(SLOW_UPDATE_END)
-    if start == -1 or end == -1:
+    if start == -1:
         return ""
     inner_start = start + len(SLOW_UPDATE_START)
+    end = skill.find(SLOW_UPDATE_END, inner_start)
+    if end == -1:
+        return ""
     return skill[inner_start:end].strip()
 
 
