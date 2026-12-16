@@ -328,6 +328,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   in plaintext, including the copy `load_config` makes of a legacy
   `azure_api_key`. Keys ending in `api_key`, `token`, `secret` or `password`
   are now masked, also inside a nested section (#453).
+- A meta-skill update that produces nothing (an unparsable answer, or a call
+  that fails, e.g. on a too-long prompt) no longer clears the optimizer
+  memory. The next epoch used to start with no memory, and its update was told
+  it was the first one. The newest memory written before it is now kept, and
+  the `loaded from epoch` log line names the epoch that wrote it (#557).
 - A flat `--cfg-options` key for an `env` setting (for example `workers=4`)
   now overrides the YAML value with a structured config instead of being
   silently replaced by it (#409).
