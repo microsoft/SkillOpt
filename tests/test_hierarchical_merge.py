@@ -11,7 +11,7 @@ from skillopt.gradient.aggregate import _hierarchical_merge
 
 
 def _stub_merge_batch(skill_content, patches, system_prompt, update_mode,
-                      meta_skill_context="", level=1):
+                      meta_skill_context="", level=1, **kwargs):
     """Deterministic merge: concatenate edits and tag with merge level."""
     all_edits = []
     for p in patches:
