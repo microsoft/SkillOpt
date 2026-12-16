@@ -31,7 +31,7 @@ from skillopt_sleep.handoff_backend import PendingCalls
 from skillopt_sleep.harvest import format_harvest_note
 from skillopt_sleep.harvest_sources import harvest_for_config, normalize_transcript_source
 from skillopt_sleep.memory import ensure_skill_scaffold
-from skillopt_sleep.mine import group_tasks_by_skill_hint, mine
+from skillopt_sleep.mine import group_tasks_by_skill_hint, mine, normalize_task_split
 from skillopt_sleep.multi_skill import (
     BUDGET_REACHED,
     SKIPPED,
@@ -906,6 +906,8 @@ def run_sleep_cycle(
     digests: List[SessionDigest] = []
     if seed_tasks is not None:
         tasks = seed_tasks
+        for task in tasks:
+            task.split = normalize_task_split(task)
         n_sessions = 0
         _progress(cfg, f"using {len(tasks)} seeded tasks")
     else:
