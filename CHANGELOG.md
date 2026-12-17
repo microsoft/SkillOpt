@@ -154,6 +154,10 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- SkillOpt-Sleep's associative recall matches intents written in languages other
+  than English. Its tokenizer kept only ASCII letters, so an intent in Chinese had
+  no tokens and was never recalled, and an accented word such as `règle` was cut to
+  `gle`. Non-ASCII tokens are kept now (thanks @Shizoqua).
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.
