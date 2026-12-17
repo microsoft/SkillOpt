@@ -47,6 +47,8 @@ def get_backend(
     opencode_tool_replay=False,
     azure_endpoint="",
     project_dir="",
+    backend_module="",
+    **kwargs,
 ):
     if name == "openclaw-deepseek":
         return OpenClawDeepSeekBackend(model=model or "deepseek-v4-pro")
@@ -61,6 +63,8 @@ def get_backend(
         opencode_tool_replay=opencode_tool_replay,
         azure_endpoint=azure_endpoint,
         project_dir=project_dir,
+        backend_module=backend_module,
+        **kwargs,
     )
 
 _b.get_backend = get_backend
