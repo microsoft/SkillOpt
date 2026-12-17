@@ -47,6 +47,17 @@ _NOTE_BULLET_PREFIX = "- "
 # ── Dedup helpers ───────────────────────────────────────────────────────────
 
 
+_NEUTRAL_STOPWORDS = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in",
+    "into", "is", "it", "its", "of", "on", "or", "that", "the", "this",
+    "to", "with", "you", "your",
+})
+
+_POLARITY_TOKENS = frozenset({
+    "avoid", "dont", "don't", "forbidden", "never", "no", "not", "without",
+})
+
+
 def _canonicalize(text: str) -> str:
     """Normalize a note for duplicate detection (whitespace/punct/case-insensitive)."""
     normalized = re.sub(r"\s+", " ", str(text or "").strip())
@@ -54,18 +65,67 @@ def _canonicalize(text: str) -> str:
     return normalized.casefold()
 
 
+def _content_tokens(text: str) -> set[str]:
+    """Extract normalized content tokens for paraphrase similarity."""
+    raw = re.findall(r"[a-z0-9_]+", text.casefold())
+    tokens: set[str] = set()
+    for tok in raw:
+        if tok in _NEUTRAL_STOPWORDS:
+            continue
+        if len(tok) > 4 and tok.endswith("s") and not tok.endswith("ss"):
+            tok = tok[:-1]
+        tokens.add(tok)
+    return tokens
+
+
+def _polarity_signature(text: str) -> frozenset[str]:
+    """Capture negation/prohibition tokens so opposite rules never merge."""
+    raw = re.findall(r"[a-z0-9_']+", text.casefold())
+    return frozenset(tok for tok in raw if tok in _POLARITY_TOKENS)
+
+
+def _is_paraphrase(
+    cand_tokens: set[str],
+    cand_pol: frozenset[str],
+    existing_tokens: set[str],
+    existing_pol: frozenset[str],
+) -> bool:
+    """Return True if two notes express the same reminder with minor rewording."""
+    if cand_pol != existing_pol:
+        return False
+    if len(cand_tokens) < 4 or len(existing_tokens) < 4:
+        return False
+    overlap = len(cand_tokens & existing_tokens)
+    if overlap == 0:
+        return False
+    union = len(cand_tokens | existing_tokens)
+    jaccard = overlap / union
+    containment = overlap / min(len(cand_tokens), len(existing_tokens))
+    return jaccard >= 0.70 or (jaccard >= 0.55 and containment >= 0.85)
+
+
 def _dedupe_preserve_order(notes: list[str]) -> list[str]:
-    """Drop blanks and near-duplicates, preserving first-seen order."""
-    seen: set[str] = set()
+    """Drop blanks, exact duplicates, and near-duplicate paraphrases in order."""
+    seen_exact: set[str] = set()
+    seen_sigs: list[tuple[set[str], frozenset[str]]] = []
     deduped: list[str] = []
     for note in notes:
         text = re.sub(r"\s+", " ", str(note).strip())
         if not text:
             continue
         key = _canonicalize(text)
-        if not key or key in seen:
+        if not key or key in seen_exact:
             continue
-        seen.add(key)
+        cand_tokens = _content_tokens(text)
+        cand_pol = _polarity_signature(text)
+        if any(
+            _is_paraphrase(cand_tokens, cand_pol, ex_tokens, ex_pol)
+            for ex_tokens, ex_pol in seen_sigs
+        ):
+            seen_exact.add(key)
+            continue
+        seen_exact.add(key)
+        seen_sigs.append((cand_tokens, cand_pol))
         deduped.append(text)
     return deduped
 
