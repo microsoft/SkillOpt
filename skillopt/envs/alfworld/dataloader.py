@@ -43,7 +43,7 @@ class ALFWorldDataLoader(SplitDataLoader):
             raise ValueError("ALFWorld split items must contain non-empty gamefile paths.")
         eval_dataset = "train"
         is_train = phase == "train"
-        first = gamefiles[0] if gamefiles else ""
+        first = gamefiles[0].replace("\\", "/") if gamefiles else ""
         if "/valid_seen/" in first:
             eval_dataset = "eval_in_distribution"
             is_train = False

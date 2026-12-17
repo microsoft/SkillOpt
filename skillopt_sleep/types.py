@@ -35,6 +35,12 @@ class SessionDigest:
     skills_used: List[str] = field(default_factory=list)
     files_touched: List[str] = field(default_factory=list)
     feedback_signals: List[str] = field(default_factory=list)  # "still broken", "perfect", ...
+    # The same signals grouped by user turn, in transcript order, so the miner
+    # can tell "wrong" followed by "perfect, thanks" from the reverse. Optional
+    # and default-empty: harvesters that do not record turn order, and digests
+    # persisted before this field existed, leave it [] and keep the unordered
+    # outcome rule.
+    feedback_by_turn: List[List[str]] = field(default_factory=list)
     n_user_turns: int = 0
     n_assistant_turns: int = 0
     raw_path: str = ""
@@ -82,8 +88,10 @@ class TaskRecord:
     derived_from: str = ""            # for dream tasks: the real task id it varies
     # Which skill this task exercised, when the source session invoked exactly
     # one. Empty means unknown or ambiguous, which keeps the task in the
-    # existing managed-skill catch-all path. Kept last for positional compatibility.
+    # existing managed-skill catch-all path.
     skill_hint: str = ""
+    # Bounded excerpts from individual sessions for review. Replay uses context_excerpt.
+    context_by_session: Dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -128,13 +136,40 @@ class ReplayResult:
 
 @dataclass
 class EditRecord:
-    """One bounded edit proposed/applied to skill or memory."""
+    """One bounded edit proposed/applied to skill or memory.
+
+    Source IDs name the task evidence supplied to the reflection call that
+    produced this edit. They record context availability, not which evidence
+    the model relied on or what caused the proposal.
+    """
 
     target: str                       # "skill" | "memory"
     op: str                           # add | delete | replace
     content: str = ""
     anchor: str = ""                  # for replace/delete: text being changed
     rationale: str = ""
+    # Appended for positional compatibility with existing constructors.
+    source_task_ids: List[str] = field(default_factory=list)
+    source_session_ids: List[str] = field(default_factory=list)
+
+
+def attach_edit_provenance(edits: List[EditRecord], tasks: List[TaskRecord]) -> List[EditRecord]:
+    """Attach the task/session IDs available to the reflection call.
+
+    IDs are deduplicated in first-seen order. This is mechanical provenance,
+    not a model-authored attribution or a causal claim.
+    """
+    task_ids = list(dict.fromkeys(task.id for task in tasks if task.id))
+    session_ids = list(dict.fromkeys(
+        session_id
+        for task in tasks
+        for session_id in (task.source_sessions or [])
+        if session_id
+    ))
+    for edit in edits:
+        edit.source_task_ids = list(task_ids)
+        edit.source_session_ids = list(session_ids)
+    return edits
 
 
 @dataclass
