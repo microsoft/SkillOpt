@@ -58,6 +58,25 @@ def _looks_positive(signals: List[str]) -> bool:
     return any(s.startswith("pos:") for s in signals)
 
 
+def _approved_after_last_negative(digest: SessionDigest) -> bool:
+    """True if a user turn after the last negative one carries approval.
+
+    Needs the per-turn signals. The order is trusted only when
+    ``feedback_signals`` is exactly those turns joined together: a harvester
+    that adds signals of its own (a tool error, a failed turn) or de-duplicates
+    them cannot say where they fall, so the unordered rule applies.
+    """
+    turns = digest.feedback_by_turn or []
+    if not turns:
+        return False
+    if [s for turn in turns for s in turn] != list(digest.feedback_signals or []):
+        return False
+    negative_turns = [i for i, turn in enumerate(turns) if _looks_negative(turn)]
+    if not negative_turns:
+        return False
+    return any(_looks_positive(turn) for turn in turns[negative_turns[-1] + 1:])
+
+
 _TARGET_STOPWORDS = {
     "about", "after", "again", "agent", "agents", "all", "also", "always",
     "and", "any", "are", "before", "being", "but", "can", "codex",
@@ -166,6 +185,9 @@ def heuristic_mine(
           - positive feedback present                         -> "success"
           - re-asks (multiple user turns) without resolution  -> "mixed"
           - otherwise                                         -> "unknown"
+        "Later" needs turn order, so it applies when the harvester records
+        ``feedback_by_turn`` (the Claude Code harvester does). Without it, any
+        negative signal gives "fail", as before.
       * attempted_solution = the last assistant final (what was produced).
       * reference_kind defaults to "none"; the consolidation step will use a
         rubric judge for these. (Exact refs are added by the experiment data
@@ -179,6 +201,8 @@ def heuristic_mine(
         if len(intent.strip()) < 8:
             continue
         if _looks_positive(d.feedback_signals) and not _looks_negative(d.feedback_signals):
+            outcome = "success"
+        elif _approved_after_last_negative(d):
             outcome = "success"
         elif _looks_negative(d.feedback_signals):
             outcome = "fail"
@@ -194,6 +218,7 @@ def heuristic_mine(
             context = "Follow-up constraints from the same session:\n- " + "\n- ".join(
                 _short(p, 200) for p in d.user_prompts[1:4]
             )
+            context = _short(context, 600)
         tags = []
         if d.tools_used:
             tags.append("tools:" + "+".join(d.tools_used[:4]))
@@ -205,7 +230,7 @@ def heuristic_mine(
                 id=_tid(d.project, intent),
                 project=d.project,
                 intent=_short(intent, 800),
-                context_excerpt=_short(context, 600),
+                context_excerpt=context,
                 attempted_solution=_short(attempted, 600),
                 outcome=outcome,
                 reference_kind="none",
@@ -213,6 +238,7 @@ def heuristic_mine(
                 tags=tags,
                 source_sessions=[d.session_id],
                 skill_hint=session_skill_hint(d),
+                context_by_session={d.session_id: context} if context else {},
             )
         )
         if len(tasks) >= max_tasks:
@@ -230,6 +256,7 @@ def dedup_tasks(tasks: List[TaskRecord]) -> List[TaskRecord]:
         if t.id in by_id:
             ex = by_id[t.id]
             ex.source_sessions = list(dict.fromkeys(ex.source_sessions + t.source_sessions))
+            ex.context_by_session = ex.context_by_session | t.context_by_session
             # prefer a resolved outcome if either session resolved it
             order = {"success": 3, "fail": 2, "mixed": 1, "unknown": 0}
             if order.get(t.outcome, 0) > order.get(ex.outcome, 0):
@@ -381,6 +408,13 @@ def assign_splits(
 def normalize_legacy_split(value: str) -> str:
     """Map old split names to the new vocabulary."""
     return {"replay": "train", "holdout": "val"}.get(value, value)
+
+
+def normalize_task_split(task: TaskRecord) -> str:
+    """Keep dream tasks in training, including when reusing saved splits."""
+    if task.origin == "dream":
+        return "train"
+    return normalize_legacy_split(task.split or "train")
 
 
 def mine(

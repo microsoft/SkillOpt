@@ -4,6 +4,10 @@ On Windows the npm ``codex.CMD`` shim runs via cmd.exe, which ends the command
 line at the first CR/LF — a multi-line prompt passed as argv is truncated to
 line 1 and every rollout silently scores 0. Both CodexCliBackend call sites
 must use ``codex exec -`` with ``input=prompt`` (and utf-8 decoding).
+
+So must the codex_exec target harness used by skillopt-train/eval: given a
+prompt argument and a piped stdin, ``codex exec`` also reads stdin and appends
+it to the prompt, so a rollout hung on, or picked up, the parent's stdin.
 """
 from __future__ import annotations
 
@@ -108,6 +112,31 @@ class TestCodexPromptOverStdin(unittest.TestCase):
             import shutil
             for d in work_holder:
                 shutil.rmtree(d, ignore_errors=True)
+
+
+class TestCodexHarnessPromptOverStdin(unittest.TestCase):
+    def test_target_harness_sends_multiline_prompt_via_stdin(self):
+        from skillopt.model import codex_harness
+
+        prompt = "line one\nline two\nline three with unicode café"
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((list(cmd), dict(kwargs)))
+            with open(cmd[cmd.index("--output-last-message") + 1], "w", encoding="utf-8") as f:
+                f.write("ok")
+            return _ok_proc_writing([])
+
+        with tempfile.TemporaryDirectory() as work_dir, \
+             mock.patch.object(codex_harness.subprocess, "run", side_effect=fake_run), \
+             mock.patch("skillopt.model.azure_openai.tracker.record"):
+            response, _raw = codex_harness._run_codex_cli_exec(
+                work_dir=work_dir, prompt=prompt, model="gpt-5.5", timeout=10
+            )
+
+        self.assertEqual(response, "ok")
+        self.assertEqual(len(calls), 1)
+        _assert_prompt_over_stdin(self, *calls[0], prompt)
 
 
 if __name__ == "__main__":

@@ -10,9 +10,10 @@ import os
 import subprocess
 import threading
 import time
-from types import SimpleNamespace
 from typing import Any
 from openai import AzureOpenAI, OpenAI
+
+from skillopt.model.common import compat_message_from_responses_output
 
 # Sentinel value used as the api_version when the "openai_compatible"
 # auth_mode is selected. Real Azure deployments never use this string,
@@ -573,26 +574,14 @@ def _messages_to_responses_input(messages: list[dict[str, Any]]) -> tuple[list[d
 
 
 def _responses_to_chat_message(resp: Any) -> tuple[Any, str]:
-    """Convert Responses output into the subset of Chat message API we use."""
-    text = getattr(resp, "output_text", None) or ""
-    tool_calls: list[dict[str, Any]] = []
-    for item in getattr(resp, "output", None) or []:
-        item_type = getattr(item, "type", "")
-        if item_type == "function_call":
-            tool_calls.append({
-                "id": getattr(item, "call_id", "") or getattr(item, "id", ""),
-                "type": "function",
-                "function": {
-                    "name": getattr(item, "name", ""),
-                    "arguments": getattr(item, "arguments", "") or "{}",
-                },
-            })
-        elif item_type == "message" and not text:
-            content_parts = getattr(item, "content", []) or []
-            for part in content_parts:
-                if getattr(part, "type", "") == "output_text":
-                    text += getattr(part, "text", "") or ""
-    return SimpleNamespace(content=text, tool_calls=tool_calls), text
+    """Convert Responses output into the subset of Chat message API we use.
+
+    Tool calls are objects with ``.id``, ``.function.name``,
+    ``.function.arguments`` and ``model_dump()``, like Chat Completions ones.
+    """
+    message = compat_message_from_responses_output(getattr(resp, "output", None) or [])
+    message.content = getattr(resp, "output_text", None) or message.content
+    return message, message.content
 
 
 # ── Public API ────────────────────────────────────────────────────────────────

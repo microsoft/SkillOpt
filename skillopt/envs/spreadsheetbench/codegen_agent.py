@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import signal
 import time
 
@@ -34,7 +35,7 @@ from skillopt.model.azure_openai import (
     _needs_responses_api,
     tracker,
 )
-from skillopt.model import get_codex_exec_config, get_target_backend, is_target_exec_backend
+from skillopt.model import chat_target_messages, get_codex_exec_config, get_target_backend, is_target_exec_backend
 from skillopt.model.codex_harness import prepare_workspace, render_skill_md, run_target_exec
 from skillopt.prompts import load_prompt
 from skillopt.envs.spreadsheetbench.executor import run_generated_code
@@ -60,9 +61,11 @@ def _build_eval_feedback(verify_report: str) -> str:
         raw_line = raw_line.strip()
         if not raw_line:
             continue
-        # Match enrichment lines like "  Sheet1!D2: got=None, expected=0 ✗"
+        # Match enrichment lines like "  Sheet1!D2: got=None, expected=0 ✗".
+        # A sheet name may contain spaces ("Sales Data!D2"), so the cell is
+        # everything up to the first "!<column><row>:".
         m = re.match(
-            r"(\S+!?\w+):\s*got=(.+?),\s*expected=.+?\s*(✓|✗)$",
+            r"(.+?!\$?[A-Za-z]+\$?\d+):\s*got=(.+?),\s*expected=.+?\s*(✓|✗)$",
             raw_line,
         )
         if m:
@@ -121,15 +124,27 @@ def _preview_workbook(path: str, max_rows: int = 5, max_cols: int = 20) -> str:
 
 # ── Code extraction (same as official prompt.py) ────────────────────────────
 
+_PYTHON_FENCE_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
+
+
 def extract_code(text: str) -> str:
     """Extract the first ```python``` fenced code block from LLM output."""
     if "```" not in text:
         return text.strip()
+    # Prefer a block labelled as Python (or unlabelled). A shell example shown
+    # before the script must not be run as Python.
+    for lang, body in _PYTHON_FENCE_RE.findall(text):
+        if lang.strip().lower() in {"python", "py", ""}:
+            return body.strip()
     start = text.find("```")
     nl = text.find("\n", start)
     end = text.find("```", nl + 1)
-    if nl == -1 or end == -1:
+    if nl == -1:
         return text.strip()
+    if end == -1:
+        # An opening fence with no closing one, such as a reply cut off at the
+        # token limit: the code is what follows the fence line.
+        return text[nl + 1 :].strip()
     return text[nl + 1 : end].strip()
 
 
@@ -377,13 +392,25 @@ def _run_exec_backend(
 # ── Chat (no tools) ────────────────────────────────────────────────────────
 
 def _chat_call(
-    client,
     deployment: str,
     messages: list[dict],
     max_output_tokens: int,
     llm_timeout: int | None = 120,
 ) -> str:
     """Single LLM call, no tools. Returns raw text."""
+    if get_target_backend() != "openai_chat":
+        # Other chat targets (openai_compatible, claude_chat, qwen_chat, ...)
+        # go through the shared router so the configured provider and its
+        # settings are used. openai_chat keeps the direct Azure call below.
+        text, _ = chat_target_messages(
+            messages,
+            max_completion_tokens=max_output_tokens,
+            retries=5,
+            stage="rollout",
+            timeout=llm_timeout,
+        )
+        return text or ""
+    client = get_target_client()
     reasoning_effort = get_reasoning_effort()
     if _needs_responses_api(deployment):
         # Responses API
@@ -504,7 +531,6 @@ def run_single(
         }
 
     deadline = None if no_task_timeout else time.time() + task_timeout
-    client = get_target_client()
     deployment = _get_deployment()
     system = _build_system(skill_content)
     user = _build_user(
@@ -527,7 +553,7 @@ def run_single(
     else:
         remaining = max(10, int(deadline - time.time()))
         effective_timeout = min(llm_timeout or remaining, remaining)
-    raw = _chat_call(client, deployment, messages, max_output_tokens, llm_timeout=effective_timeout)
+    raw = _chat_call(deployment, messages, max_output_tokens, llm_timeout=effective_timeout)
     time.sleep(3)  # Rate-limit cooldown after successful LLM call
     code = extract_code(raw)
 
@@ -679,7 +705,6 @@ def run_multi(
         }
 
     deadline = None if no_task_timeout else time.time() + task_timeout
-    client = get_target_client()
     deployment = _get_deployment()
     system = _build_system(skill_content)
     user = _build_user(
@@ -709,7 +734,7 @@ def run_multi(
                 # Not enough time for another round
                 break
             effective_timeout = min(llm_timeout or int(remaining), int(remaining))
-        raw = _chat_call(client, deployment, messages, max_output_tokens, llm_timeout=effective_timeout)
+        raw = _chat_call(deployment, messages, max_output_tokens, llm_timeout=effective_timeout)
         time.sleep(3)  # Rate-limit cooldown after successful LLM call
         code = extract_code(raw)
         conversation.append({"role": "assistant", "content": raw})

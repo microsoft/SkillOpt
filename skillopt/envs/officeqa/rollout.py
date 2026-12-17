@@ -65,7 +65,9 @@ _TOOL_SCHEMAS = [
         },
     },
 ]
-_FINAL_RE = re.compile(r"<answer>(.*?)</answer>", re.IGNORECASE | re.DOTALL)
+# The body may not contain another "<answer>", so an opening tag mentioned in the
+# reasoning before the real answer is not captured (as in the DocVQA evaluator).
+_FINAL_RE = re.compile(r"<answer>((?:(?!<answer>).)*?)</answer>", re.IGNORECASE | re.DOTALL)
 _SEARCH_RE = re.compile(r"<search_queries>(.*?)</search_queries>", re.IGNORECASE | re.DOTALL)
 _DEFAULT_SEARCH_MODE = "offline"
 _CUSTOM_SEARCH_MODE = "custom_search"
@@ -212,9 +214,11 @@ def _build_user(
         parts.append("Use the model's built-in web search tool when needed. Return the final answer inside <answer>...</answer>.")
     return "\n\n".join(parts)
 def _extract_answer(text: str) -> str:
-    match = _FINAL_RE.search(text)
-    if match:
-        return match.group(1).strip()
+    # Score the last tagged answer, like SearchQA and LiveMathematicianBench, so a
+    # model that revises its answer within one response is graded on the revision.
+    matches = _FINAL_RE.findall(text)
+    if matches:
+        return matches[-1].strip()
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     return lines[-1] if lines else text.strip()
 def _extract_search_queries(text: str) -> list[str]:
@@ -713,7 +717,14 @@ def process_one(
                 if getattr(message, "tool_calls", None):
                     for tool_call in message.tool_calls:
                         tool_name = tool_call.function.name
-                        arguments = json.loads(tool_call.function.arguments) if tool_call.function.arguments else {}
+                        try:
+                            arguments = json.loads(tool_call.function.arguments) if tool_call.function.arguments else {}
+                        except json.JSONDecodeError:
+                            arguments = {}
+                        # Valid JSON that is not an object has no fields to read;
+                        # treat it like unparsable arguments so the loop continues.
+                        if not isinstance(arguments, dict):
+                            arguments = {}
                         cmd, obs = run_tool(tool_name, arguments, allowed_roots=docs_roots, allowed_files=allowed_files)
                         conversation.append({"type": "tool_call", "cmd": cmd, "obs": obs})
                         messages.append({
