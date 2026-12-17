@@ -30,7 +30,9 @@ def extract_answer(text: str) -> str:
 
     Fallback: last non-empty line, then full response stripped.
     """
-    matches = re.findall(r"<answer>(.*?)</answer>", text, re.DOTALL | re.IGNORECASE)
+    # The body may not contain another "<answer>", so an opening tag mentioned in the
+    # reasoning before the real answer is not captured (as in the DocVQA evaluator).
+    matches = re.findall(r"<answer>((?:(?!<answer>).)*?)</answer>", text, re.DOTALL | re.IGNORECASE)
     if matches:
         return matches[-1].strip()
     lines = [ln.strip() for ln in text.strip().splitlines() if ln.strip()]
@@ -76,20 +78,48 @@ def f1_score(prediction: str, gold_answers: list[str]) -> float:
 
 
 def sub_em(prediction: str, gold_answers: list[str]) -> float:
-    """1.0 if any normalized gold is a substring of prediction, or vice versa."""
+    """1.0 if any normalized gold is a substring of prediction, or vice versa.
+
+    An empty normalized string is a substring of every string, so it only
+    matches another empty string, as in :func:`exact_match` and :func:`f1_score`.
+    """
     norm_pred = normalize_answer(prediction)
     for gold in gold_answers:
         norm_gold = normalize_answer(gold)
+        if not norm_pred or not norm_gold:
+            if norm_pred == norm_gold:
+                return 1.0
+            continue
         if norm_gold in norm_pred or norm_pred in norm_gold:
             return 1.0
     return 0.0
 
 
-def evaluate(prediction_text: str, gold_answers: list[str]) -> dict:
+def gold_answer_list(gold_answers) -> list[str]:
+    """Return gold answers as a list of strings.
+
+    A single answer (a string or a number) is one item, so a string is not
+    iterated character by character. Numbers, as JSON data can hold them, are
+    compared as text, and an integral float such as ``1776.0`` (a JSON float
+    column) is written as ``"1776"``; ``None`` items are dropped.
+    """
+    if not isinstance(gold_answers, (list, tuple)):
+        gold_answers = [gold_answers]
+    return [
+        str(int(gold) if isinstance(gold, float) and gold.is_integer() else gold)
+        for gold in gold_answers
+        if gold is not None
+    ]
+
+
+def evaluate(prediction_text: str, gold_answers: list[str] | str) -> dict:
     """Evaluate a single QA prediction against gold answers.
+
+    Gold answers are normalized with :func:`gold_answer_list`.
 
     Returns dict with: em, f1, sub_em, predicted_answer, gold_answers.
     """
+    gold_answers = gold_answer_list(gold_answers)
     answer = extract_answer(prediction_text)
     return {
         "em": exact_match(answer, gold_answers),

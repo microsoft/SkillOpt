@@ -97,7 +97,7 @@ winner. Prefer `thinking_mode`; use `disabled` when you need the field sent.
 | `model.qwen_chat_*` | Shared `base_url`, `api_key`, `temperature`, `timeout_seconds`, `max_tokens`, `thinking_mode`, and the legacy `enable_thinking` |
 | `model.qwen_chat_thinking_mode` | Wire policy for `chat_template_kwargs.enable_thinking`: `server_default` (default; omit the field), `enabled`, or `disabled`. See [Qwen thinking mode](#qwen-thinking-mode) |
 | `model.optimizer_qwen_chat_*` / `model.target_qwen_chat_*` | Per-role Qwen overrides, including `*_qwen_chat_thinking_mode` |
-| `model.minimax_*` | MiniMax `region`, `base_url`, `api_key`, shared `minimax_model`, `temperature`, `max_tokens`, and `enable_thinking`; `minimax_model` applies when MiniMax is the target |
+| `model.minimax_*` | MiniMax `region`, `base_url`, `api_key`, shared `minimax_model`, `temperature`, `timeout_seconds`, `max_tokens`, and `enable_thinking`; `minimax_model` applies when MiniMax is the target |
 | `model.codex_exec_*` | Codex path, sandbox, profile, SDK mode, reasoning, network/search, and approval policy; see compatibility notes below |
 | `model.claude_code_exec_*` | Claude path, profile, SDK mode, effort, and thinking-token cap |
 | `model.codex_trace_to_optimizer` | When `true` (default) and target is `codex_exec`, inject the agent's codex trace steps into the reflection prompt |
@@ -172,8 +172,10 @@ forwarded consistently to both SDK and CLI execution paths.
 | `optimizer.skill_update_mode` | str | `patch` | `patch`, `rewrite_from_suggestions`, or `full_rewrite_minibatch` |
 | `optimizer.use_slow_update` | bool | `true` | Epoch-boundary longitudinal update |
 | `optimizer.slow_update_samples` | int | `20` | Longitudinal evaluation samples |
-| `optimizer.slow_update_gate_with_selection` | bool | `false` | Gate slow-update guidance on the selection split |
+| `optimizer.slow_update_gate_with_selection` | bool | `false` | Gate slow-update guidance on the selection split (paper setting: `true`); `false` writes it unconditionally and re-measures the current skill with one selection rollout per epoch boundary |
 | `optimizer.longitudinal_pair_policy` | str | `mixed` | `mixed`, `changed`, or `unchanged` |
+| `optimizer.longitudinal_traj_char_budget` | int | `0` | Total characters of the trajectories shown to the slow update and meta skill; `0` shows them in full, `>0` middle-clips the longest ones to a common cap |
+| `optimizer.longitudinal_parse_retries` | int | `0` | Extra slow-update / meta-skill calls when the answer has no parsable content; a failed call is not retried |
 | `optimizer.use_meta_skill` | bool | `true` | Cross-epoch optimizer memory |
 | `optimizer.use_skill_aware_reflection` | bool | `false` | Enable skill-defect vs execution-lapse routing |
 | `optimizer.skill_aware_appendix_source` | str | `both` | `both` or `failure_only` |
@@ -222,8 +224,9 @@ corpus and makes no network search call.
 | `env.search_mode: custom_search` | Use the token-authenticated HTTP service. Set `search_api_url`, `search_auth_env` and `search_provider` for your service. |
 | `env.search_mode: azure_search` | Use the model-provided Azure search path. |
 | `env.search_mode: parallel` | Opt in to Parallel's hosted Search MCP. Requires `openai_chat` or `qwen_chat` and the `parallel` extra. |
-| `env.search_timeout_seconds` | Whole MCP discovery/search deadline in seconds (default `20`). |
-| `env.search_max_num_results` | Maximum number of Parallel evidence results per round (default `4`). |
+| `env.search_mode: keenable` | Opt in to Keenable's search API. Requires `openai_chat` or `qwen_chat`; no extra and no key needed. |
+| `env.search_timeout_seconds` | Whole MCP discovery/search deadline in seconds (default `20`); for `keenable`, the deadline for all queries of one round. |
+| `env.search_max_num_results` | Maximum number of Parallel evidence results per round, or Keenable results per query (default `4`). For Keenable a round can therefore carry up to `max_queries_per_turn × search_max_num_results` results: 16 with the defaults, up to about 97k characters of evidence. |
 | `env.max_queries_per_turn` / `env.max_tool_turns` | Bound model-requested queries and model rounds. |
 
 #### Parallel Search MCP (opt-in)
@@ -250,6 +253,42 @@ the rollout with a search diagnostic; an explicit provider never silently
 falls back to another one.
 
 Parallel search does not require a local OfficeQA document corpus; parsed
+source-page context is included when that corpus is available. This mode
+changes the evidence source, so its scores are not directly comparable to,
+and are not a reproduction of, the paper's Google-backed search setting.
+
+#### Keenable search (opt-in)
+
+[Keenable](https://docs.keenable.ai/api-reference) search is never selected
+automatically, by default or by `auto`. It is used only when you set
+`env.search_mode=keenable` explicitly, for example with
+`--cfg-options env.search_mode=keenable`. It calls a plain HTTPS JSON API
+through the core `httpx` dependency, so it needs no extra. SkillOpt bundles no
+Keenable API key, credential or account; if you enable this mode, you use the
+service under [Keenable's own terms](https://keenable.ai/terms).
+
+**Data boundary.** When this mode is selected, each search round sends each
+query from the model's generated `<search_queries>` to Keenable, one HTTPS
+`POST` per query. A request carries exactly:
+
+- the query text and `max_results` (`env.search_max_num_results`) as JSON;
+- an `X-Keenable-Title: SkillOpt` header naming the app;
+- SkillOpt's `User-Agent` (`SkillOpt/<version> (+https://github.com/microsoft/SkillOpt)`)
+  and httpx's standard transport headers;
+- only if you set `KEENABLE_API_KEY`: that key, in an `X-API-Key` header.
+
+SkillOpt does not send the task question, the OfficeQA corpus or any other
+credential as such. A generated query is model output, though, so it can
+repeat text from the question, from the provided document context or from the
+skill.
+Without `KEENABLE_API_KEY` the requests go to the keyless endpoint
+`https://api.keenable.ai/v1/search/public`, which is limited to 10 requests per
+second and 1,000 requests per hour per IP address. With the key they go to
+`https://api.keenable.ai/v1/search`, under the rate limits of the key's
+account. Rate-limit and other service errors fail the rollout with a search
+diagnostic; an explicit provider never silently falls back to another one.
+
+Keenable search does not require a local OfficeQA document corpus; parsed
 source-page context is included when that corpus is available. This mode
 changes the evidence source, so its scores are not directly comparable to,
 and are not a reproduction of, the paper's Google-backed search setting.
