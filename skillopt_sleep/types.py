@@ -35,6 +35,12 @@ class SessionDigest:
     skills_used: List[str] = field(default_factory=list)
     files_touched: List[str] = field(default_factory=list)
     feedback_signals: List[str] = field(default_factory=list)  # "still broken", "perfect", ...
+    # The same signals grouped by user turn, in transcript order, so the miner
+    # can tell "wrong" followed by "perfect, thanks" from the reverse. Optional
+    # and default-empty: harvesters that do not record turn order, and digests
+    # persisted before this field existed, leave it [] and keep the unordered
+    # outcome rule.
+    feedback_by_turn: List[List[str]] = field(default_factory=list)
     n_user_turns: int = 0
     n_assistant_turns: int = 0
     raw_path: str = ""
@@ -82,8 +88,10 @@ class TaskRecord:
     derived_from: str = ""            # for dream tasks: the real task id it varies
     # Which skill this task exercised, when the source session invoked exactly
     # one. Empty means unknown or ambiguous, which keeps the task in the
-    # existing managed-skill catch-all path. Kept last for positional compatibility.
+    # existing managed-skill catch-all path.
     skill_hint: str = ""
+    # Bounded excerpts from individual sessions for review. Replay uses context_excerpt.
+    context_by_session: Dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
