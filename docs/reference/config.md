@@ -186,7 +186,8 @@ forwarded consistently to both SDK and CLI execution paths.
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `evaluation.use_gate` | bool | `true` | Accept only improvements when enabled; `false` records validation but force-accepts each candidate |
-| `evaluation.gate_metric` | str | `hard` | `hard`, `soft`, or `mixed` |
+| `evaluation.gate_metric` | str | `hard` | `hard`, `soft`, `mixed`, or `named` |
+| `evaluation.objective` | mapping | unset | Named metric definitions and missing-data policy. See [Named validation objectives](../guide/configuration.md#named-validation-objectives). |
 | `evaluation.gate_mixed_weight` | float | `0.5` | Soft-score weight for `mixed` |
 | `evaluation.use_semantic_density` | bool | `false` | Add the optional instruction-density bonus |
 | `evaluation.semantic_density_weight` | float | `0.05` | Density bonus weight |

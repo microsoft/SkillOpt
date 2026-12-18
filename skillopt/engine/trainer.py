@@ -20,11 +20,16 @@ import os
 import random
 import re
 import time
+import tempfile
 from collections import defaultdict
+from pathlib import Path
 
 from skillopt.datasets.base import BatchSpec
 from skillopt.envs.base import EnvAdapter
-from skillopt.evaluation.gate import GateResult, evaluate_gate, select_gate_score
+from skillopt.evaluation.gate import compare_gate_scores, select_gate_score
+from skillopt.evaluation.objective import (
+    ObjectiveError, configured_objective, named_density_options, score_skill_objective,
+)
 from skillopt.gradient.aggregate import merge_patches
 from skillopt.model import (
     chat_optimizer,
@@ -702,6 +707,10 @@ def _format_step_buffer(buffer: list[dict]) -> str:
 
 # ── Trainer ──────────────────────────────────────────────────────────────────
 
+def _score_text(value: float | None) -> str:
+    return "unscorable" if value is None else f"{value:.4f}"
+
+
 class ReflACTTrainer:
     """Main ReflACT training loop.
 
@@ -721,6 +730,7 @@ class ReflACTTrainer:
     def train(self) -> dict:
         """Execute the full ReflACT training loop. Returns summary dict."""
         cfg = self.cfg
+        objective = configured_objective(cfg)
         adapter = self.adapter
         out_root = cfg["out_root"]
         os.makedirs(out_root, exist_ok=True)
@@ -736,6 +746,32 @@ class ReflACTTrainer:
         set_optimizer_backend(optimizer_backend)
         set_target_backend(target_backend)
         configure_codex_exec_from_config(cfg)
+
+        objective_file = Path(out_root) / "selection_objective.json"
+        # ── Resume check ─────────────────────────────────────────────────
+        history = _load_history(out_root)
+        runtime_state = _load_runtime_state(out_root)
+        # Named scores depend on their normalization and the selection population.
+        # Keep the measured evidence even when resuming from history alone.
+        named_cache: dict[str, dict] = {}
+        selection_scope = {
+            key: cfg.get(key) for key in (
+                "env", "seed", "sel_env_num", "split_mode", "split_seed", "split_dir", "split_ratio", "data_path",
+                "target_model", "target_backend",
+            )
+        }
+        if objective is not None and cfg.get("use_semantic_density", False):
+            selection_scope["density"] = named_density_options(cfg)
+        if objective_file.exists():
+            with objective_file.open(encoding="utf-8") as f:
+                saved = json.load(f)
+            saved_scope = dict(saved["selection_scope"])
+            saved_seed_hash = saved_scope.pop("seed_skill")
+            if saved["objective"] != objective or saved_scope != selection_scope:
+                raise ObjectiveError("Cannot resume with a different selection objective or selection scope")
+            named_cache = saved["evaluations"]
+        elif objective is not None and (runtime_state or history):
+            raise ObjectiveError("Cannot resume named objective from a run without selection evidence")
 
         # ── Adapter setup (one-time init) ────────────────────────────
         adapter.setup(cfg)
@@ -925,6 +961,11 @@ class ReflACTTrainer:
             skill_init = ""
             print("  [initial skill] no initial skill file — starting from blank")
 
+        if objective is not None:
+            selection_scope["seed_skill"] = skill_hash(skill_init)
+            if named_cache and saved_seed_hash != selection_scope["seed_skill"]:
+                raise ObjectiveError("Cannot resume named objective with a different initial skill")
+
         # ── Training parameters ──────────────────────────────────────────
         batch_size = cfg["batch_size"]
         num_epochs = cfg["num_epochs"]
@@ -1006,9 +1047,6 @@ class ReflACTTrainer:
         print(f"  [config] longitudinal_pair_policy={longitudinal_pair_policy}")
         print(f"  [config] base_seeds={base_seeds}")
 
-        # ── Resume check ─────────────────────────────────────────────────
-        history = _load_history(out_root)
-        runtime_state = _load_runtime_state(out_root)
         if runtime_state:
             last_step = int(runtime_state.get("last_completed_step", 0) or 0)
             current_skill_path = runtime_state.get("current_skill_path") or os.path.join(
@@ -1025,9 +1063,9 @@ class ReflACTTrainer:
             else:
                 best_skill = current_skill
             raw_curr = runtime_state.get("current_score")
-            current_score = float(raw_curr if raw_curr is not None else -1.0)
+            current_score = raw_curr if objective is not None else float(raw_curr if raw_curr is not None else -1.0)
             raw_best = runtime_state.get("best_score")
-            best_score = float(raw_best if raw_best is not None else current_score)
+            best_score = raw_best if objective is not None else float(raw_best if raw_best is not None else current_score)
             best_step = runtime_state.get("best_step", last_step)
             current_origin = str(
                 runtime_state.get("current_origin")
@@ -1038,13 +1076,13 @@ class ReflACTTrainer:
             scheduler.load_state_dict({"current_step": last_step})
             print(
                 f"  [resume] from step {resume_from}  "
-                f"current={current_score:.4f} best={best_score:.4f} "
+                f"current={_score_text(current_score)} best={_score_text(best_score)} "
                 f"(origin={current_origin})"
             )
         elif history:
             last_step = history[-1]["step"]
             current_skill = _load_skill(out_root, last_step)
-            best_rec = max(history, key=lambda h: h.get("best_score", 0.0))
+            best_rec = max(history, key=lambda h: (h.get("best_score") is not None, h.get("best_score")))
             best_score = best_rec["best_score"]
             best_step = best_rec["best_step"]
             best_skill_path = os.path.join(out_root, "best_skill.md")
@@ -1060,7 +1098,7 @@ class ReflACTTrainer:
             scheduler.load_state_dict({"current_step": last_step})
             print(
                 f"  [resume] from step {resume_from}  "
-                f"current={current_score:.4f} best={best_score:.4f}"
+                f"current={_score_text(current_score)} best={_score_text(best_score)}"
             )
         else:
             current_skill = skill_init
@@ -1082,8 +1120,6 @@ class ReflACTTrainer:
             use_skill_aware,
             cfg.get("skill_aware_appendix_source", "both"),
         )
-        if use_skill_aware:
-            current_skill = inject_empty_appendix_field(current_skill)
 
         def _persist_runtime_state(last_completed_step: int) -> None:
             _save_runtime_state(
@@ -1109,15 +1145,18 @@ class ReflACTTrainer:
             if sh and rec.get("selection_hard") is not None:
                 sel_cache[sh] = (rec["selection_hard"], rec["selection_soft"])
 
+        if objective is not None:
+            sel_cache = {key: (entry["hard"], entry["soft"]) for key, entry in named_cache.items()}
+
         # ── Baseline evaluation on selection set ─────────────────────────
         # `use_gate=False` keeps validation running (selection rollout +
         # scoring are unconditional below) but force-accepts every candidate
         # instead of gating it; final skill is chosen manually afterwards.
         use_gate = cfg.get("use_gate", True) is not False
         gate_metric = str(cfg.get("gate_metric", "hard")).strip().lower()
-        if gate_metric not in {"hard", "soft", "mixed"}:
+        if gate_metric not in {"hard", "soft", "mixed", "named"}:
             raise ValueError(
-                f"evaluation.gate_metric must be 'hard' | 'soft' | 'mixed', "
+                f"evaluation.gate_metric must be 'hard' | 'soft' | 'mixed' | 'named', "
                 f"got {gate_metric!r}"
             )
         gate_mixed_weight = float(cfg.get("gate_mixed_weight", 0.5))
@@ -1165,36 +1204,77 @@ class ReflACTTrainer:
                else "off (full trajectories)")
             + f"  parse_retries={longitudinal_parse_retries}"
         )
-        if current_score < 0:
-            print(f"\n{'='*60}")
-            print("  BASELINE — evaluate initial skill on Selection set (valid_seen)")
-            print(f"{'='*60}")
-            sel_env, sel_n = _build_eval_env(
-                split="valid_seen",
-                env_num=cfg["sel_env_num"],
-                seed=seed,
-            )
-            print(f"  Selection items: {sel_n}")
-            baseline_dir = os.path.join(out_root, "selection_eval_baseline")
-            baseline_results = adapter.rollout(sel_env, skill_init, baseline_dir)
-            baseline_hard, baseline_soft = compute_score(baseline_results)
-            current_score = select_gate_score(
-                baseline_hard, baseline_soft, gate_metric, gate_mixed_weight,
-                skill_content=skill_init,
+        def measure_selection(skill: str, directory: str, *, refresh: bool = False) -> tuple[float, float]:
+            key = skill_hash(skill)
+            if key in sel_cache and not refresh:
+                print(f"  [selection] cache hit {key}")
+                return sel_cache[key]
+            env, n = _build_eval_env(split="valid_seen", env_num=cfg["sel_env_num"], seed=seed)
+            print(f"  [selection] evaluating {n} items")
+            rows = adapter.rollout(env, skill, directory)
+            if objective is not None:
+                evaluation = score_skill_objective(rows, objective, skill_content=skill, cfg=cfg)
+                baseline = named_cache.get(skill_hash(skill_init))
+                if baseline and evaluation["panel"] != baseline["objective"]["panel"]:
+                    raise ObjectiveError("Named objective selection panel differs from the baseline")
+            hard, soft = compute_score(rows)
+            sel_cache[key] = (hard, soft)
+            if objective is not None:
+                named_cache[key] = {"hard": hard, "soft": soft, "objective": evaluation}
+                payload = {"objective": objective, "selection_scope": selection_scope, "evaluations": named_cache}
+                with tempfile.NamedTemporaryFile("w", dir=out_root, delete=False, encoding="utf-8") as f:
+                    json.dump(payload, f, ensure_ascii=False)
+                os.replace(f.name, objective_file)
+            return hard, soft
+
+        def selection_score(skill: str, hard: float, soft: float) -> float | None:
+            if objective is not None:
+                return named_cache[skill_hash(skill)]["objective"]["score"]
+            return select_gate_score(
+                hard, soft, gate_metric, gate_mixed_weight, skill_content=skill,
                 use_semantic_density=use_semantic_density,
-                semantic_density_weight=semantic_density_weight,
-                leading_words=leading_words,
+                semantic_density_weight=semantic_density_weight, leading_words=leading_words,
             )
+
+        def record_objective(record: dict, key: str, score: float | None) -> None:
+            if objective is not None:
+                record["selection_objective"] = named_cache[key]["objective"]
+                if current_score is None or best_score is None:
+                    record["gate_reason"] = "unscorable_incumbent"
+                elif score is None:
+                    record["gate_reason"] = "unscorable_candidate"
+
+        def apply_annotation(proposed: str, directory: str) -> tuple[str, float | None]:
+            # Legacy gates treat protected notes and empty markers as metadata. A
+            # named objective can measure their token or tool cost, so keep the
+            # incumbent score paired with the actual text used for the next rollout.
+            if objective is None or proposed == current_skill:
+                return proposed, current_score
+            hard, soft = measure_selection(proposed, directory)
+            score = selection_score(proposed, hard, soft)
+            if current_score is None or score is None:
+                return current_skill, current_score
+            return proposed, score
+
+        needs_baseline = not (runtime_state or history) if objective is not None else current_score < 0
+        if needs_baseline:
+            print("\n  BASELINE — evaluate initial skill on Selection set (valid_seen)")
+            baseline_dir = os.path.join(out_root, "selection_eval_baseline")
+            baseline_hard, baseline_soft = measure_selection(skill_init, baseline_dir)
+            current_score = selection_score(skill_init, baseline_hard, baseline_soft)
             best_score = current_score
-            sh = skill_hash(skill_init)
-            sel_cache[sh] = (baseline_hard, baseline_soft)
             current_origin = "initial_skill"
             best_origin = "initial_skill"
             _persist_runtime_state(0)
             print(
                 f"  [baseline result] selection hard={baseline_hard:.4f} "
                 f"soft={baseline_soft:.4f} "
-                f"gate[{gate_metric}]={current_score:.4f}"
+                f"gate[{gate_metric}]={_score_text(current_score)}"
+            )
+
+        if use_skill_aware:
+            current_skill, current_score = apply_annotation(
+                inject_empty_appendix_field(current_skill), os.path.join(out_root, "selection_eval_appendix"),
             )
 
         # ── Training loop ────────────────────────────────────────────────
@@ -1395,8 +1475,11 @@ class ReflACTTrainer:
                                 f"skill_len {len(current_skill)} -> {len(candidate_skill)}"
                             )
                     elif use_skill_aware:
-                        current_skill = _flush_skill_aware_appendix(
+                        annotated = _flush_skill_aware_appendix(
                             current_skill, all_raw_patches, step_rec, step_dir, cfg,
+                        )
+                        current_skill, current_score = apply_annotation(
+                            annotated, os.path.join(step_dir, "selection_eval_appendix"),
                         )
                     if not notes_only_step:
                         step_rec["action"] = "skip_no_patches"
@@ -1599,8 +1682,11 @@ class ReflACTTrainer:
                         or candidate_skill == current_skill
                     ):
                         if use_skill_aware and not skill_aware_gate_appendix:
-                            current_skill = _flush_skill_aware_appendix(
+                            annotated = _flush_skill_aware_appendix(
                                 current_skill, all_raw_patches, step_rec, step_dir, cfg,
+                            )
+                            current_skill, current_score = apply_annotation(
+                                annotated, os.path.join(step_dir, "selection_eval_appendix"),
                             )
                         step_rec["action"] = "skip_no_rewrite"
                         step_rec["current_score"] = current_score
@@ -1625,71 +1711,17 @@ class ReflACTTrainer:
 
                 # ⑥ EVALUATE ───────────────────────────────────────────────
                 t_phase = time.time()
-                if cand_hash in sel_cache:
-                    cand_hard, cand_soft = sel_cache[cand_hash]
-                    print(
-                        f"    [6/6 EVALUATE] "
-                        f"cache hit {cand_hash}: hard={cand_hard:.4f}"
-                    )
-                else:
-                    sel_env, sel_n = _build_eval_env(
-                        split="valid_seen",
-                        env_num=cfg["sel_env_num"],
-                        seed=seed,
-                    )
-                    print(f"    [6/6 EVALUATE] selection items={sel_n}")
-                    sel_eval_dir = os.path.join(step_dir, "selection_eval")
-                    sel_results = adapter.rollout(sel_env, candidate_skill, sel_eval_dir)
-                    cand_hard, cand_soft = compute_score(sel_results)
-                    sel_cache[cand_hash] = (cand_hard, cand_soft)
-
+                cand_hard, cand_soft = measure_selection(
+                    candidate_skill, os.path.join(step_dir, "selection_eval"),
+                )
                 step_rec["selection_hard"] = cand_hard
                 step_rec["selection_soft"] = cand_soft
-
-                gate = evaluate_gate(
-                    candidate_skill=candidate_skill,
-                    cand_hard=cand_hard,
-                    current_skill=current_skill,
-                    current_score=current_score,
-                    best_skill=best_skill,
-                    best_score=best_score,
-                    best_step=best_step,
-                    global_step=global_step,
-                    cand_soft=cand_soft,
-                    metric=gate_metric,
-                    mixed_weight=gate_mixed_weight,
-                    use_semantic_density=use_semantic_density,
-                    semantic_density_weight=semantic_density_weight,
-                    leading_words=leading_words,
-                ) if use_gate else None
-                cand_gate_score = select_gate_score(
-                    cand_hard, cand_soft, gate_metric, gate_mixed_weight,
-                    skill_content=candidate_skill,
-                    use_semantic_density=use_semantic_density,
-                    semantic_density_weight=semantic_density_weight,
-                    leading_words=leading_words,
+                cand_gate_score = selection_score(candidate_skill, cand_hard, cand_soft)
+                record_objective(step_rec, cand_hash, cand_gate_score)
+                gate = compare_gate_scores(
+                    candidate_skill, cand_gate_score, current_skill, current_score,
+                    best_skill, best_score, best_step, global_step, force=not use_gate,
                 )
-                if not use_gate:
-                    # Validation ran (scores recorded above) but the gate is
-                    # disabled: force-accept the candidate as the new current
-                    # skill. Best-so-far is still tracked for convenience; the
-                    # final skill is selected manually from the trajectory.
-                    if cand_gate_score > best_score:
-                        fa_best_skill = candidate_skill
-                        fa_best_score = cand_gate_score
-                        fa_best_step = global_step
-                    else:
-                        fa_best_skill = best_skill
-                        fa_best_score = best_score
-                        fa_best_step = best_step
-                    gate = GateResult(
-                        action="force_accept",
-                        current_skill=candidate_skill,
-                        current_score=cand_gate_score,
-                        best_skill=fa_best_skill,
-                        best_score=fa_best_score,
-                        best_step=fa_best_step,
-                    )
                 step_rec["gate_metric"] = gate_metric
                 step_rec["candidate_gate_score"] = cand_gate_score
                 step_rec["action"] = gate.action
@@ -1708,12 +1740,17 @@ class ReflACTTrainer:
                     best_origin = current_origin
 
                 if use_skill_aware and not skill_aware_gate_appendix:
-                    current_skill = _flush_skill_aware_appendix(
+                    annotated = _flush_skill_aware_appendix(
                         current_skill, all_raw_patches, step_rec, step_dir, cfg,
+                    )
+                    current_skill, current_score = apply_annotation(
+                        annotated, os.path.join(step_dir, "selection_eval_appendix"),
                     )
 
                 if gate_metric == "hard":
                     score_label = f"hard={cand_hard:.4f}"
+                elif gate_metric == "named":
+                    score_label = f"named={_score_text(cand_gate_score)}"
                 elif gate_metric == "soft":
                     score_label = f"soft={cand_soft:.4f}"
                 else:
@@ -1724,12 +1761,12 @@ class ReflACTTrainer:
                 if gate.action == "accept_new_best":
                     print(
                         f"    [6/6 EVALUATE] ACCEPT (new best) "
-                        f"{score_label} > prev best {prev_best:.4f}"
+                        f"{score_label} > prev best {_score_text(prev_best)}"
                     )
                 elif gate.action == "accept":
                     print(
                         f"    [6/6 EVALUATE] ACCEPT "
-                        f"{score_label} > current={prev_current:.4f}"
+                        f"{score_label} > current={_score_text(prev_current)}"
                     )
                 elif gate.action == "force_accept":
                     print(
@@ -1739,7 +1776,7 @@ class ReflACTTrainer:
                 else:
                     print(
                         f"    [6/6 EVALUATE] REJECT "
-                        f"{score_label} <= current={current_score:.4f}"
+                        f"{score_label} <= current={_score_text(current_score)}"
                     )
 
                 step_rec["timing"]["evaluate_s"] = round(time.time() - t_phase, 1)
@@ -1817,7 +1854,7 @@ class ReflACTTrainer:
                 print(
                     f"\n  [STEP {global_step} done] "
                     f"epoch={epoch} action={step_rec['action']} "
-                    f"current={current_score:.4f} best={best_score:.4f} "
+                    f"current={_score_text(current_score)} best={_score_text(best_score)} "
                     f"dt={step_rec['wall_time_s']}s\n"
                     f"    timing: rollout={timing.get('rollout_s',0)}s "
                     f"reflect={timing.get('reflect_s',0)}s "
@@ -1853,6 +1890,7 @@ class ReflACTTrainer:
                     if (
                         slow_saved.get("slow_update_content")
                         and epoch >= 2
+                        and (objective is None or global_step == resume_from - 1)
                     ):
                         action = slow_saved.get("action")
                         if slow_gate_with_selection:
@@ -1885,11 +1923,24 @@ class ReflACTTrainer:
                                 and slow_saved.get("current_score") is not None
                             ):
                                 current_score = float(slow_saved["current_score"])
+                        # The slow result is written before the skill snapshots and
+                        # runtime state. Recover the entire decision at that boundary.
+                        if objective is not None and action in {"force_accept", "accept", "accept_new_best"}:
+                            key = slow_saved["candidate_hash"]
+                            current_score = named_cache[key]["objective"]["score"]
+                            current_origin = f"slow_update_epoch_{epoch:02d}"
+                            if action == "accept_new_best":
+                                best_skill, best_score = current_skill, current_score
+                                best_step, best_origin = global_step, current_origin
                 elif epoch == 1:
                     # Epoch 1: inject empty placeholder
                     os.makedirs(slow_dir, exist_ok=True)
-                    current_skill = inject_empty_slow_update_field(current_skill)
-                    current_origin = f"slow_update_placeholder_epoch_{epoch:02d}"
+                    annotated = inject_empty_slow_update_field(current_skill)
+                    current_skill, current_score = apply_annotation(
+                        annotated, os.path.join(slow_dir, "selection_eval_placeholder"),
+                    )
+                    if current_skill == annotated:
+                        current_origin = f"slow_update_placeholder_epoch_{epoch:02d}"
                     _save_skill(out_root, global_step, current_skill)
                     with open(os.path.join(out_root, "best_skill.md"), "w") as f:
                         f.write(best_skill)
@@ -2028,166 +2079,32 @@ class ReflACTTrainer:
 
                         # Slow update acceptance — two modes selected via
                         # `optimizer.slow_update_gate_with_selection`.
-                        if slow_gate_with_selection:
-                            # ── Gated mode (follow SkillReflection) ──────────
-                            # Evaluate the slow-update candidate on the
-                            # selection set and accept/reject via the same
-                            # validation gate used for step-level updates.
-                            if slow_candidate_hash in sel_cache:
-                                slow_sel_hard, slow_sel_soft = sel_cache[
-                                    slow_candidate_hash
-                                ]
-                                print(
-                                    f"    [slow gate] cache hit: "
-                                    f"hard={slow_sel_hard:.4f}"
-                                )
-                            else:
-                                sel_env, sel_n = _build_eval_env(
-                                    split="valid_seen",
-                                    env_num=cfg["sel_env_num"],
-                                    seed=seed,
-                                )
-                                print(f"    [slow gate] selection items={sel_n}")
-                                slow_eval_dir = os.path.join(
-                                    slow_dir, "selection_eval",
-                                )
-                                slow_eval_results = adapter.rollout(
-                                    sel_env, slow_candidate, slow_eval_dir,
-                                )
-                                slow_sel_hard, slow_sel_soft = compute_score(
-                                    slow_eval_results
-                                )
-                                sel_cache[slow_candidate_hash] = (
-                                    slow_sel_hard, slow_sel_soft,
-                                )
-
-                            slow_gate = evaluate_gate(
-                                candidate_skill=slow_candidate,
-                                cand_hard=slow_sel_hard,
-                                current_skill=current_skill,
-                                current_score=current_score,
-                                best_skill=best_skill,
-                                best_score=best_score,
-                                best_step=best_step,
-                                global_step=global_step,
-                                cand_soft=slow_sel_soft,
-                                metric=gate_metric,
-                                mixed_weight=gate_mixed_weight,
-                                use_semantic_density=use_semantic_density,
-                                semantic_density_weight=semantic_density_weight,
-                                leading_words=leading_words,
-                            )
-                            slow_result["selection_hard"] = slow_sel_hard
-                            slow_result["selection_soft"] = slow_sel_soft
-                            slow_result["action"] = slow_gate.action
-                            prev_current = current_score
-                            prev_best = best_score
-                            current_skill = slow_gate.current_skill
-                            current_score = slow_gate.current_score
+                        eval_dir = "selection_eval" if slow_gate_with_selection else "selection_eval_injected"
+                        slow_hard, slow_soft = measure_selection(slow_candidate, os.path.join(slow_dir, eval_dir))
+                        slow_score = selection_score(slow_candidate, slow_hard, slow_soft)
+                        record_objective(slow_result, slow_candidate_hash, slow_score)
+                        slow_gate = compare_gate_scores(
+                            slow_candidate, slow_score, current_skill, current_score,
+                            best_skill, best_score, best_step, global_step, force=not slow_gate_with_selection,
+                        )
+                        slow_result["selection_hard"] = slow_hard
+                        slow_result["selection_soft"] = slow_soft
+                        slow_result["action"] = slow_gate.action
+                        if not slow_gate_with_selection:
+                            slow_result["current_score"] = slow_gate.current_score
+                        current_skill = slow_gate.current_skill
+                        current_score = slow_gate.current_score
+                        if slow_gate.action != "reject":
+                            current_origin = f"slow_update_epoch_{epoch:02d}"
+                        if slow_gate_with_selection and slow_gate.action == "accept_new_best":
                             best_skill = slow_gate.best_skill
                             best_score = slow_gate.best_score
                             best_step = slow_gate.best_step
-                            if slow_gate.action in {"accept", "accept_new_best"}:
-                                current_origin = (
-                                    f"slow_update_epoch_{epoch:02d}"
-                                )
-                            if slow_gate.action == "accept_new_best":
-                                best_origin = current_origin
-                                print(
-                                    f"    [slow gate] ACCEPT (new best) "
-                                    f"hard={slow_sel_hard:.4f} > "
-                                    f"prev best {prev_best:.4f}"
-                                )
-                            elif slow_gate.action == "accept":
-                                print(
-                                    f"    [slow gate] ACCEPT "
-                                    f"hard={slow_sel_hard:.4f} > "
-                                    f"current={prev_current:.4f}"
-                                )
-                            else:
-                                print(
-                                    f"    [slow gate] REJECT "
-                                    f"hard={slow_sel_hard:.4f} <= "
-                                    f"current={current_score:.4f}"
-                                )
-                            print(
-                                f"    [slow update] guidance written "
-                                f"({len(slow_result['slow_update_content'])} "
-                                f"chars), {slow_time}s"
-                            )
-                        else:
-                            # ── Force-accept mode (default) ──────────────────
-                            # The epoch-level longitudinal guidance is injected
-                            # into current_skill ONLY, so training continues
-                            # with the accumulated slow memory. best_skill is
-                            # left untouched: it must remain a faithful snapshot
-                            # of the val-best step (which may be a pre-slow step
-                            # such as S_0 carrying no slow_update field at all).
-                            slow_content = slow_result["slow_update_content"]
-                            current_skill = replace_slow_update_field(
-                                current_skill, slow_content,
-                            )
-                            # The injection is not gated, but later step gates
-                            # compare against current_score, so measure the
-                            # injected skill once on the selection set (or
-                            # reuse a real cache entry) instead of keeping the
-                            # pre-injection score. best_* stay untouched; the
-                            # final-skill validation after training handles
-                            # promotion.
-                            slow_candidate_hash = skill_hash(current_skill)
-                            if slow_candidate_hash in sel_cache:
-                                slow_sel_hard, slow_sel_soft = sel_cache[
-                                    slow_candidate_hash
-                                ]
-                                print(
-                                    f"    [slow update] selection cache hit: "
-                                    f"hard={slow_sel_hard:.4f}"
-                                )
-                            else:
-                                sel_env, sel_n = _build_eval_env(
-                                    split="valid_seen",
-                                    env_num=cfg["sel_env_num"],
-                                    seed=seed,
-                                )
-                                print(
-                                    f"    [slow update] re-measuring injected "
-                                    f"skill, selection items={sel_n}"
-                                )
-                                slow_eval_dir = os.path.join(
-                                    slow_dir, "selection_eval_injected",
-                                )
-                                slow_eval_results = adapter.rollout(
-                                    sel_env, current_skill, slow_eval_dir,
-                                )
-                                slow_sel_hard, slow_sel_soft = compute_score(
-                                    slow_eval_results
-                                )
-                                sel_cache[slow_candidate_hash] = (
-                                    slow_sel_hard, slow_sel_soft,
-                                )
-                            prev_current = current_score
-                            current_score = select_gate_score(
-                                slow_sel_hard, slow_sel_soft,
-                                gate_metric, gate_mixed_weight,
-                                skill_content=current_skill,
-                                use_semantic_density=use_semantic_density,
-                                semantic_density_weight=semantic_density_weight,
-                                leading_words=leading_words,
-                            )
-                            slow_result["selection_hard"] = slow_sel_hard
-                            slow_result["selection_soft"] = slow_sel_soft
-                            slow_result["current_score"] = current_score
-
-                            slow_result["action"] = "force_accept"
-                            current_origin = f"slow_update_epoch_{epoch:02d}"
-
-                            print(
-                                f"    [slow update] force-injected into "
-                                f"current only "
-                                f"({len(slow_content)} chars), "
-                                f"{slow_time}s; current score "
-                                f"{prev_current:.4f} -> {current_score:.4f}"
-                            )
+                            best_origin = current_origin
+                        print(
+                            f"    [slow update] {slow_gate.action}, "
+                            f"selection={_score_text(slow_score)}, current={_score_text(current_score)}"
+                        )
                     else:
                         slow_result = slow_result or {}
                         slow_result["action"] = "no_content"
@@ -2207,7 +2124,7 @@ class ReflACTTrainer:
 
                     print(
                         f"\n  [SLOW UPDATE epoch {epoch} done] "
-                        f"current={current_score:.4f} best={best_score:.4f}"
+                        f"current={_score_text(current_score)} best={_score_text(best_score)}"
                     )
 
             # ── META SKILL (end of epoch, optimizer-side memory) ─────────
@@ -2331,7 +2248,7 @@ class ReflACTTrainer:
         _persist_runtime_state(global_step)
         print(
             f"\n  [done] best skill from step {best_step}, "
-            f"score={best_score:.4f}"
+            f"score={_score_text(best_score)}"
         )
 
         # ── Final test evaluation (valid_unseen) ─────────────────────────
@@ -2344,6 +2261,7 @@ class ReflACTTrainer:
         final_selection_hard = None
         final_selection_soft = None
 
+        named_test: dict[str, dict] = {}
         if cfg["eval_test"]:
             task_types = adapter.get_task_types()
 
@@ -2367,37 +2285,25 @@ class ReflACTTrainer:
                         f"final_selection_hard={final_selection_hard:.4f} (reused)"
                     )
                 else:
-                    fval_env, fval_n = _build_eval_env(
-                        split="valid_seen",
-                        env_num=cfg["sel_env_num"],
-                        seed=seed,
+                    final_selection_hard, final_selection_soft = measure_selection(
+                        current_skill, os.path.join(out_root, "final_selection_eval"), refresh=True,
                     )
-                    fval_dir = os.path.join(out_root, "final_selection_eval")
-                    fval_results = adapter.rollout(fval_env, current_skill, fval_dir)
-                    final_selection_hard, final_selection_soft = compute_score(fval_results)
-                    sel_cache[skill_hash(current_skill)] = (final_selection_hard, final_selection_soft)
-                    final_gate_score = select_gate_score(
-                        final_selection_hard, final_selection_soft,
-                        gate_metric, gate_mixed_weight,
-                        skill_content=current_skill,
-                        use_semantic_density=use_semantic_density,
-                        semantic_density_weight=semantic_density_weight,
-                        leading_words=leading_words,
-                    )
+                    final_gate_score = selection_score(current_skill, final_selection_hard, final_selection_soft)
                     print(
-                        f"\n  [final skill val] items={fval_n} "
-                        f"final_selection_hard={final_selection_hard:.4f} "
-                        f"gate={final_gate_score:.4f} "
-                        f"(best={best_score:.4f})"
+                        f"\n  [final skill val] hard={final_selection_hard:.4f} "
+                        f"gate={_score_text(final_gate_score)} (best={_score_text(best_score)})"
                     )
-                    if final_gate_score > best_score:
+                    if objective is not None:
+                        current_score = final_gate_score
+                        _persist_runtime_state(global_step)
+                    if final_gate_score is not None and best_score is not None and final_gate_score > best_score:
                         # Promote: the final (slow-updated) skill is val-better
                         # than the incumbent best. Make it the new best so the
                         # subsequent BEST-skill test rollout evaluates it and
                         # best/final test scores coincide.
                         print(
                             f"  [promote] final {final_gate_score:.4f} > "
-                            f"best {best_score:.4f} → final becomes new best "
+                            f"best {_score_text(best_score)} → final becomes new best "
                             f"(step {global_step}, origin {current_origin})"
                         )
                         best_skill = current_skill
@@ -2407,6 +2313,8 @@ class ReflACTTrainer:
                         with open(os.path.join(out_root, "best_skill.md"), "w") as f:
                             f.write(best_skill)
                         _persist_runtime_state(global_step)
+            except ObjectiveError:
+                raise
             except Exception as _e:  # noqa: BLE001
                 final_selection_hard = None
                 final_selection_soft = None
@@ -2425,6 +2333,8 @@ class ReflACTTrainer:
             baseline_test_dir = os.path.join(out_root, "test_eval_baseline")
             os.makedirs(baseline_test_dir, exist_ok=True)
             baseline_test_results = adapter.rollout(test_env, skill_init, baseline_test_dir)
+            if objective is not None:
+                named_test["baseline"] = score_skill_objective(baseline_test_results, objective, skill_content=skill_init, cfg=cfg)
             baseline_test_hard, baseline_test_soft = compute_score(baseline_test_results)
             baseline_buckets = _compute_task_type_buckets(baseline_test_results, task_types)
             print("\n  === Baseline Test Results (S_0) ===")
@@ -2460,6 +2370,8 @@ class ReflACTTrainer:
             test_dir = os.path.join(out_root, "test_eval")
             os.makedirs(test_dir, exist_ok=True)
             test_results = adapter.rollout(test_env2, best_skill, test_dir)
+            if objective is not None:
+                named_test["best"] = score_skill_objective(test_results, objective, skill_content=best_skill, cfg=cfg)
             test_hard, test_soft = compute_score(test_results)
             best_buckets = _compute_task_type_buckets(test_results, task_types)
             print("\n  === Best Skill Test Results ===")
@@ -2493,6 +2405,8 @@ class ReflACTTrainer:
             try:
                 if skill_hash(current_skill) == skill_hash(best_skill):
                     # Final == best: reuse results, skip a redundant rollout.
+                    if objective is not None:
+                        named_test["final"] = named_test["best"]
                     final_test_hard, final_test_soft = test_hard, test_soft
                     final_test_dir = os.path.join(out_root, "test_eval_final")
                     os.makedirs(final_test_dir, exist_ok=True)
@@ -2524,6 +2438,8 @@ class ReflACTTrainer:
                     final_test_dir = os.path.join(out_root, "test_eval_final")
                     os.makedirs(final_test_dir, exist_ok=True)
                     final_test_results = adapter.rollout(test_env3, current_skill, final_test_dir)
+                    if objective is not None:
+                        named_test["final"] = score_skill_objective(final_test_results, objective, skill_content=current_skill, cfg=cfg)
                     final_test_hard, final_test_soft = compute_score(final_test_results)
                     final_buckets = _compute_task_type_buckets(final_test_results, task_types)
                     print("\n  === Final Skill Test Results ===")
@@ -2545,6 +2461,8 @@ class ReflACTTrainer:
                             },
                             f, indent=2, ensure_ascii=False,
                         )
+            except ObjectiveError:
+                raise
             except Exception as _e:  # noqa: BLE001
                 final_test_hard = None
                 final_test_soft = None
@@ -2626,6 +2544,11 @@ class ReflACTTrainer:
             "total_wall_time_s": round(total_wall, 1),
             "token_summary": token_summary,
         }
+        if objective is not None:
+            summary["objective"] = objective
+            for label, skill in (("baseline", skill_init), ("best", best_skill), ("final", current_skill)):
+                summary[f"{label}_selection_objective"] = named_cache.get(skill_hash(skill), {}).get("objective")
+                summary[f"{label}_test_objective"] = named_test.get(label)
         with open(os.path.join(out_root, "summary.json"), "w") as f:
             json.dump(summary, f, indent=2, ensure_ascii=False)
 
@@ -2636,12 +2559,12 @@ class ReflACTTrainer:
             f"  steps={len(history)} accept={n_accept} "
             f"reject={n_reject} skip={n_skip}"
         )
-        print(f"  best_score={best_score:.4f} (step {best_step})  wall={total_wall:.0f}s")
+        print(f"  best_score={_score_text(best_score)} (step {best_step})  wall={total_wall:.0f}s")
         if epoch_stats:
             for es in epoch_stats:
                 print(
                     f"    epoch {es['epoch']}: accept={es['accepts']} reject={es['rejects']} "
-                    f"best={es['best_score_at_epoch_end']:.4f}"
+                    f"best={_score_text(es['best_score_at_epoch_end'])}"
                 )
         if baseline_test_hard is not None:
             print("\n  === TEST scores (3 skills, split=valid_unseen) ===")
