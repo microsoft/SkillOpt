@@ -13,10 +13,14 @@ short-term -> long-term transfer). It records:
 from __future__ import annotations
 
 import copy
+import errno
 import json
 import locale
+import math
 import os
+import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, Optional
 
@@ -32,6 +36,64 @@ class StateFileError(RuntimeError):
     and cross-night memory were gone with no warning.  Reporting the failure is
     what keeps the file intact; the message names the path and the fix.
     """
+
+
+class StateBusyError(RuntimeError):
+    """Another sleep cycle held state.json's lock until the wait deadline expired."""
+
+
+DEFAULT_LOCK_TIMEOUT = 1800.0
+DEFAULT_LOCK_POLL_INTERVAL = 0.25
+
+
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
+def _validate_seconds(name: str, value: Any, *, positive: bool = False) -> float:
+    try:
+        if isinstance(value, bool):
+            raise TypeError
+        seconds = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a finite number, got {value!r}") from exc
+    if not math.isfinite(seconds) or (seconds <= 0 if positive else seconds < 0):
+        bound = "greater than 0" if positive else "0 or greater"
+        raise ValueError(f"{name} must be finite and {bound}, got {value!r}")
+    return seconds
+
+
+def lock_timeout_for(cfg: Any) -> float:
+    """Read ``lock_timeout`` from a config object, falling back to the default."""
+    raw = cfg.get("lock_timeout", DEFAULT_LOCK_TIMEOUT) if hasattr(cfg, "get") else DEFAULT_LOCK_TIMEOUT
+    return DEFAULT_LOCK_TIMEOUT if raw is None else raw
+
+
+def _is_lock_contention(error: OSError) -> bool:
+    errnos = {errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES}
+    if _is_windows():
+        errnos.add(getattr(errno, "EDEADLOCK", errno.EDEADLK))
+    return error.errno in errnos
+
+
+def _try_lock(descriptor: int) -> None:
+    if _is_windows():
+        import msvcrt
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock(descriptor: int) -> None:
+    if _is_windows():
+        import msvcrt
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
 
 
 def _locale_codec() -> str:
@@ -138,38 +200,51 @@ class SleepState:
     # io ---------------------------------------------------------------------
     @staticmethod
     @contextmanager
-    def lock(path: str) -> Iterator[None]:
-        """Refuse overlapping writers before they read or start model work."""
+    def lock(
+        path: str,
+        *,
+        timeout: float = DEFAULT_LOCK_TIMEOUT,
+        poll_interval: float = DEFAULT_LOCK_POLL_INTERVAL,
+    ) -> Iterator[None]:
+        """Serialise state writers, waiting up to ``timeout`` seconds on contention."""
+        wait_seconds = _validate_seconds("lock_timeout", timeout)
+        poll_seconds = _validate_seconds("poll_interval", poll_interval, positive=True)
         lock_path = os.path.realpath(path) + ".lock"
         os.makedirs(os.path.dirname(lock_path), exist_ok=True)
         descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
         locked = False
+        deadline: Optional[float] = None
+        announced = False
         try:
-            if os.name == "nt":
-                import msvcrt
-                if os.fstat(descriptor).st_size == 0:
-                    os.write(descriptor, b"\0")
-                os.lseek(descriptor, 0, os.SEEK_SET)
+            while True:
                 try:
-                    msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+                    _try_lock(descriptor)
+                    break
                 except OSError as error:
-                    raise RuntimeError("Sleep state is busy; retry after the active cycle finishes") from error
-            else:
-                import fcntl
-                try:
-                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except OSError as error:
-                    raise RuntimeError("Sleep state is busy; retry after the active cycle finishes") from error
+                    if not _is_lock_contention(error):
+                        raise
+                    now = time.monotonic()
+                    if deadline is None:
+                        deadline = now + wait_seconds
+                    remaining = deadline - now
+                    if remaining <= 0:
+                        raise StateBusyError(
+                            "Sleep state is busy; retry after the active cycle finishes"
+                        ) from error
+                    if not announced:
+                        print(
+                            "[sleep] waiting for another sleep cycle",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        announced = True
+                    time.sleep(min(poll_seconds, remaining))
             locked = True
             yield
         finally:
             try:
                 if locked:
-                    if os.name == "nt":
-                        os.lseek(descriptor, 0, os.SEEK_SET)
-                        msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
-                    else:
-                        fcntl.flock(descriptor, fcntl.LOCK_UN)
+                    _unlock(descriptor)
             finally:
                 os.close(descriptor)
 
@@ -192,6 +267,8 @@ class SleepState:
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as f:
                 json.dump(self.data, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(tmp, self.path)
         finally:
             try:

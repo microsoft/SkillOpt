@@ -49,8 +49,10 @@ from skillopt_sleep.staging import (
     staged_skills,
 )
 from skillopt_sleep.staging import adopt as adopt_staging
-from skillopt_sleep.state import SleepState
+from skillopt_sleep.state import SleepState, StateBusyError, StateFileError, lock_timeout_for
 from skillopt_sleep.tasks_file import load_tasks_file, make_tasks_payload, write_tasks_file
+
+EX_TEMPFAIL = getattr(os, "EX_TEMPFAIL", 75)
 
 
 def _read_text(path: str) -> str:
@@ -229,6 +231,9 @@ def _cfg_from_args(args, task_meta: Dict[str, Any] | None = None) -> Any:
         overrides["progress"] = True
     if getattr(args, "auto_adopt", False):
         overrides["auto_adopt"] = True
+    lock_timeout = getattr(args, "lock_timeout", None)
+    if lock_timeout is not None:
+        overrides["lock_timeout"] = lock_timeout
     try:
         return load_config(**overrides)
     except ConfigError as exc:
@@ -271,6 +276,12 @@ def cmd_run(args, dry: bool = False) -> int:
         return 1
     except StagingError as exc:
         _print_run_failure(args, "staging_refused", exc)
+        return 1
+    except StateBusyError as exc:
+        _print_run_failure(args, "state_busy", exc)
+        return EX_TEMPFAIL
+    except StateFileError as exc:
+        _print_run_failure(args, "state_unreadable", exc)
         return 1
     _print_run_report(outcome, args, task_meta)
     return 0
@@ -391,7 +402,9 @@ def _flush_handoff(backend, args) -> int:
 
 
 def _handoff_mine_and_pin(cfg, args, backend, snapshot: str, dry: bool):
-    with SleepState.lock(cfg.state_path):
+    if dry:
+        return _handoff_mine_and_pin_locked(cfg, args, backend, snapshot, dry)
+    with SleepState.lock(cfg.state_path, timeout=lock_timeout_for(cfg)):
         return _handoff_mine_and_pin_locked(cfg, args, backend, snapshot, dry)
 
 
@@ -869,6 +882,12 @@ def main(argv=None) -> int:
 
     p_run = sub.add_parser("run", help="run a full sleep cycle")
     _add_common(p_run)
+    p_run.add_argument(
+        "--lock-timeout",
+        type=float,
+        default=None,
+        help="seconds to wait for another sleep cycle's state lock; 0 = fail immediately",
+    )
     p_dry = sub.add_parser("dry-run", help="harvest+mine+replay, report only")
     _add_common(p_dry)
     p_status = sub.add_parser("status", help="show state + latest proposal")

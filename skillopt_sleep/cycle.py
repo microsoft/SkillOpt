@@ -52,7 +52,7 @@ from skillopt_sleep.staging import (
     write_staging,
 )
 from skillopt_sleep.staging import adopt as adopt_staging
-from skillopt_sleep.state import SleepState, _now_iso
+from skillopt_sleep.state import SleepState, _now_iso, lock_timeout_for
 from skillopt_sleep.types import SessionDigest, SleepReport, TaskRecord
 
 _ANSI_ESCAPE_RE = re.compile(
@@ -770,9 +770,11 @@ def run_sleep_cycle(
     clock: Optional[float] = None,
     backend: Optional[Backend] = None,
 ) -> CycleOutcome:
-    """Run one cycle with exclusive ownership of its shared state transaction."""
+    """Run one cycle, holding the shared state lock when the cycle may save."""
     cfg = cfg or load_config()
-    with SleepState.lock(cfg.state_path):
+    if dry_run:
+        return _run_sleep_cycle(cfg, seed_tasks=seed_tasks, dry_run=dry_run, clock=clock, backend=backend)
+    with SleepState.lock(cfg.state_path, timeout=lock_timeout_for(cfg)):
         return _run_sleep_cycle(cfg, seed_tasks=seed_tasks, dry_run=dry_run, clock=clock, backend=backend)
 
 
