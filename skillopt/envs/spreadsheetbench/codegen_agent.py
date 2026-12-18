@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import signal
 import time
 
@@ -60,9 +61,11 @@ def _build_eval_feedback(verify_report: str) -> str:
         raw_line = raw_line.strip()
         if not raw_line:
             continue
-        # Match enrichment lines like "  Sheet1!D2: got=None, expected=0 ✗"
+        # Match enrichment lines like "  Sheet1!D2: got=None, expected=0 ✗".
+        # A sheet name may contain spaces ("Sales Data!D2"), so the cell is
+        # everything up to the first "!<column><row>:".
         m = re.match(
-            r"(\S+!?\w+):\s*got=(.+?),\s*expected=.+?\s*(✓|✗)$",
+            r"(.+?!\$?[A-Za-z]+\$?\d+):\s*got=(.+?),\s*expected=.+?\s*(✓|✗)$",
             raw_line,
         )
         if m:
@@ -121,15 +124,27 @@ def _preview_workbook(path: str, max_rows: int = 5, max_cols: int = 20) -> str:
 
 # ── Code extraction (same as official prompt.py) ────────────────────────────
 
+_PYTHON_FENCE_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
+
+
 def extract_code(text: str) -> str:
     """Extract the first ```python``` fenced code block from LLM output."""
     if "```" not in text:
         return text.strip()
+    # Prefer a block labelled as Python (or unlabelled). A shell example shown
+    # before the script must not be run as Python.
+    for lang, body in _PYTHON_FENCE_RE.findall(text):
+        if lang.strip().lower() in {"python", "py", ""}:
+            return body.strip()
     start = text.find("```")
     nl = text.find("\n", start)
     end = text.find("```", nl + 1)
-    if nl == -1 or end == -1:
+    if nl == -1:
         return text.strip()
+    if end == -1:
+        # An opening fence with no closing one, such as a reply cut off at the
+        # token limit: the code is what follows the fence line.
+        return text[nl + 1 :].strip()
     return text[nl + 1 : end].strip()
 
 

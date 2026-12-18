@@ -62,6 +62,10 @@ def _rubric_task(task_id, split, rubric):
         ('{"score": true}', (0.0, 0.0, "judge-parse-failed")),
         ('{"score": "high"}', (0.0, 0.0, "judge-parse-failed")),
         ("no json here", (0.0, 0.0, "judge-parse-failed")),
+        # A reply with a reason but no score is unparsable, not a judged zero,
+        # so the judge's reason must not become the failure reason.
+        ('{"reason": "cites the source"}', (0.0, 0.0, "judge-parse-failed")),
+        ('{"verdict": "pass", "reason": "cites the source"}', (0.0, 0.0, "judge-parse-failed")),
     ],
 )
 def test_judge_accepts_only_finite_scores_in_the_unit_interval(reply, expected) -> None:

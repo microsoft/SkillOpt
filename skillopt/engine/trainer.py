@@ -83,6 +83,7 @@ from skillopt.optimizer.update_modes import (
     short_item_summary,
 )
 from skillopt.utils import compute_score, skill_hash
+from skillopt.utils.scoring import _extract_metric
 
 # ── Skill-aware reflection: appendix flush ───────────────────────────────────
 
@@ -148,6 +149,13 @@ def _flush_skill_aware_appendix(
             print(
                 f"    [skill-aware] consolidated appendix "
                 f"{len(after_notes)} -> {len(compacted)} notes"
+            )
+        else:
+            step_rec["appendix_consolidation_skipped"] = True
+            print(
+                f"    [skill-aware] appendix consolidation did not shrink "
+                f"({len(after_notes)} notes > threshold {consolidate_threshold}); "
+                "keeping unchanged"
             )
     return current_skill
 
@@ -339,6 +347,10 @@ _SECRET_KEYS = {
     "api_key",
     "openai_api_key",
 }
+# Credentials are stored under names like azure_openai_api_key,
+# target_qwen_chat_api_key or openai_compatible_api_key; these are the same
+# suffixes scripts/train.py treats as credentials in --cfg-options.
+_SECRET_SUFFIXES = ("api_key", "api-key", "token", "secret", "password")
 
 
 def _redact_value(val: str) -> str:
@@ -350,8 +362,13 @@ def _redact_value(val: str) -> str:
 def _redact_cfg(cfg: dict) -> dict:
     redacted = dict(cfg)
     for key in list(redacted):
-        if key.lower() in _SECRET_KEYS and redacted.get(key):
-            redacted[key] = _redact_value(str(redacted[key]))
+        name = str(key).lower()
+        value = redacted[key]
+        if (name in _SECRET_KEYS or name.endswith(_SECRET_SUFFIXES)) and value:
+            redacted[key] = _redact_value(str(value))
+        elif isinstance(value, dict):
+            # A section that flattening keeps as-is, e.g. --cfg-options gateway.api_key=...
+            redacted[key] = _redact_cfg(value)
     return redacted
 
 def _load_history(out_root: str) -> list[dict]:
@@ -550,13 +567,20 @@ def _compute_task_type_buckets(results: list[dict], task_types: list[str]) -> di
     for task in task_types + ["overall"]:
         buckets[task] = {"total": 0, "hard": 0, "soft": 0.0}
     for r in results:
-        tt = r.get("task_type", "other")
+        if r is None:
+            tt = "other"
+        else:
+            tt = (
+                r.get("task_type", "other")
+                if isinstance(r, dict)
+                else getattr(r, "task_type", "other")
+            ) or "other"
         for key in [tt, "overall"]:
             if key not in buckets:
                 buckets[key] = {"total": 0, "hard": 0, "soft": 0.0}
             buckets[key]["total"] += 1
-            buckets[key]["hard"] += float(r.get("hard", 0))
-            buckets[key]["soft"] += float(r.get("soft", 0.0))
+            buckets[key]["hard"] += _extract_metric(r, "hard")
+            buckets[key]["soft"] += _extract_metric(r, "soft")
     return buckets
 
 
@@ -833,6 +857,7 @@ class ReflACTTrainer:
             base_url=cfg.get("minimax_base_url") or None,
             api_key=cfg.get("minimax_api_key") or None,
             temperature=cfg.get("minimax_temperature"),
+            timeout_seconds=cfg.get("minimax_timeout_seconds"),
             max_tokens=cfg.get("minimax_max_tokens"),
             enable_thinking=cfg.get("minimax_enable_thinking"),
         )
@@ -1050,6 +1075,7 @@ class ReflACTTrainer:
         _save_skill(out_root, 0, skill_init)
 
         use_skill_aware = cfg.get("use_skill_aware_reflection", False)
+        skill_aware_gate_appendix = bool(cfg.get("skill_aware_gate_appendix", True))
         # Publish the toggle process-wide so run_minibatch_reflect resolves it
         # from config for EVERY env adapter — no per-benchmark wiring needed.
         configure_skill_aware_reflection(
@@ -1127,6 +1153,17 @@ class ReflACTTrainer:
             + ("gated (selection-set validation)"
                if slow_gate_with_selection
                else "force-accept (unconditional)")
+        )
+        # Slow-update / meta-skill inputs: cap the comparison trajectories so the
+        # prompt fits the optimizer's context, and re-ask on an unparsable answer.
+        # Defaults (0, 0) keep the previous behaviour.
+        longitudinal_traj_char_budget = int(cfg.get("longitudinal_traj_char_budget", 0) or 0)
+        longitudinal_parse_retries = int(cfg.get("longitudinal_parse_retries", 0) or 0)
+        print(
+            "  [longitudinal] traj_char_budget="
+            + (str(longitudinal_traj_char_budget) if longitudinal_traj_char_budget > 0
+               else "off (full trajectories)")
+            + f"  parse_retries={longitudinal_parse_retries}"
         )
         if current_score < 0:
             print(f"\n{'='*60}")
@@ -1337,227 +1374,254 @@ class ReflACTTrainer:
                         f"from {accumulation} batches"
                     )
 
-                # ── No patches? Skip ─────────────────────────────────────
+                # ── No patches? Skip (or evaluate notes-only candidate) ──
+                notes_only_step = False
                 if not all_failure_patches and not all_success_patches:
-                    # Skill-aware: a lapse-only step has no body patches but
-                    # may still carry appendix notes — flush them BEFORE
-                    # skipping, or they would be silently dropped.
-                    if use_skill_aware:
+                    if use_skill_aware and skill_aware_gate_appendix:
+                        notes_candidate = _flush_skill_aware_appendix(
+                            current_skill, all_raw_patches, step_rec, step_dir, cfg,
+                        )
+                        if notes_candidate != current_skill:
+                            candidate_skill = notes_candidate
+                            notes_only_step = True
+                            step_rec["notes_only_candidate"] = True
+                            with open(os.path.join(step_dir, "candidate_skill.md"), "w") as f:
+                                f.write(candidate_skill)
+                            cand_hash = skill_hash(candidate_skill)
+                            step_rec["candidate_hash"] = cand_hash
+                            step_rec["candidate_skill_len"] = len(candidate_skill)
+                            print(
+                                f"    [5/6 UPDATE] notes-only candidate "
+                                f"skill_len {len(current_skill)} -> {len(candidate_skill)}"
+                            )
+                    elif use_skill_aware:
                         current_skill = _flush_skill_aware_appendix(
                             current_skill, all_raw_patches, step_rec, step_dir, cfg,
                         )
-                    step_rec["action"] = "skip_no_patches"
-                    step_rec["current_score"] = current_score
-                    step_rec["best_score"] = best_score
-                    step_rec["best_step"] = best_step
-                    step_rec["skill_len"] = len(current_skill)
-                    step_rec["wall_time_s"] = round(time.time() - step_t0, 1)
-                    history.append(step_rec)
-                    _save_history(out_root, history)
-                    _save_skill(out_root, global_step, current_skill)
-                    _persist_runtime_state(global_step)
-                    with open(os.path.join(step_dir, "step_record.json"), "w") as f:
-                        json.dump(step_rec, f, indent=2, ensure_ascii=False)
-                    print("    [skip] no usable patches — skill unchanged")
-                    continue
+                    if not notes_only_step:
+                        step_rec["action"] = "skip_no_patches"
+                        step_rec["current_score"] = current_score
+                        step_rec["best_score"] = best_score
+                        step_rec["best_step"] = best_step
+                        step_rec["skill_len"] = len(current_skill)
+                        step_rec["wall_time_s"] = round(time.time() - step_t0, 1)
+                        history.append(step_rec)
+                        _save_history(out_root, history)
+                        _save_skill(out_root, global_step, current_skill)
+                        _persist_runtime_state(global_step)
+                        with open(os.path.join(step_dir, "step_record.json"), "w") as f:
+                            json.dump(step_rec, f, indent=2, ensure_ascii=False)
+                        print("    [skip] no usable patches — skill unchanged")
+                        continue
 
-                # ③ AGGREGATE ──────────────────────────────────────────────
-                t_phase = time.time()
-                merged_patch = merge_patches(
-                    current_skill, all_failure_patches, all_success_patches,
-                    batch_size=merge_bs, verbose=True,
-                    workers=cfg["analyst_workers"],
-                    update_mode=update_mode,
-                    meta_skill_context=active_meta_skill,
-                )
-                with open(os.path.join(step_dir, "merged_patch.json"), "w") as f:
-                    json.dump(merged_patch, f, ensure_ascii=False, indent=2)
-
-                merged_items = get_payload_items(merged_patch, update_mode)
-                n_edits_merged = len(merged_items)
-                step_rec["n_edits_merged"] = n_edits_merged
-                step_rec["timing"]["aggregate_s"] = round(time.time() - t_phase, 1)
-                print(f"    [3/6 done] merged {n_edits_merged} {payload_label(update_mode)}")
-
-                # ④ SELECT ─────────────────────────────────────────────────
-                t_phase = time.time()
-                lr_decision = None
-                if is_full_rewrite_minibatch_mode(update_mode):
-                    edit_budget = None
-                    ranked_patch = merged_patch
-                    ranked_items = merged_items
-                    n_edits_ranked = len(ranked_items)
-                    step_rec["n_edits_ranked"] = n_edits_ranked
-                    step_rec["edit_budget"] = None
-                    step_rec["lr_control_mode"] = "none"
-                    with open(os.path.join(step_dir, "ranked_edits.json"), "w") as f:
-                        json.dump(ranked_patch, f, ensure_ascii=False, indent=2)
-                else:
-                    if lr_control_mode == "autonomous":
-                        lr_decision = decide_autonomous_learning_rate(
-                            skill_content=current_skill,
-                            merged_patch=merged_patch,
-                            update_mode=update_mode,
-                            rollout_hard=agg_hard,
-                            rollout_soft=agg_soft,
-                            rollout_n=total_n,
-                            step_buffer_context=step_buffer_context,
-                            meta_skill_context=active_meta_skill,
-                        )
-                        edit_budget = int(lr_decision["learning_rate"])
-                        with open(os.path.join(step_dir, "lr_decision.json"), "w") as f:
-                            json.dump(lr_decision, f, ensure_ascii=False, indent=2)
-                        with open(os.path.join(out_root, "lr_history.jsonl"), "a") as f:
-                            f.write(json.dumps({
-                                "step": global_step,
-                                "epoch": epoch,
-                                **lr_decision,
-                            }, ensure_ascii=False) + "\n")
-                    else:
-                        edit_budget = scheduler.step()
-                    ranked_patch = rank_and_select(
-                        current_skill, merged_patch,
-                        max_edits=edit_budget,
+                ranked_patch = None
+                ranked_items = []
+                if not notes_only_step:
+                    # ③ AGGREGATE ──────────────────────────────────────────
+                    t_phase = time.time()
+                    merged_patch = merge_patches(
+                        current_skill, all_failure_patches, all_success_patches,
+                        batch_size=merge_bs, verbose=True,
+                        workers=cfg["analyst_workers"],
                         update_mode=update_mode,
                         meta_skill_context=active_meta_skill,
                     )
-                    with open(os.path.join(step_dir, "ranked_edits.json"), "w") as f:
-                        json.dump(ranked_patch, f, ensure_ascii=False, indent=2)
+                    with open(os.path.join(step_dir, "merged_patch.json"), "w") as f:
+                        json.dump(merged_patch, f, ensure_ascii=False, indent=2)
 
-                    ranked_items = get_payload_items(ranked_patch, update_mode)
-                    n_edits_ranked = len(ranked_items)
-                    step_rec["n_edits_ranked"] = n_edits_ranked
-                    step_rec["edit_budget"] = edit_budget
-                    step_rec["lr_control_mode"] = lr_control_mode
-                    if lr_decision is not None:
-                        step_rec["lr_decision"] = lr_decision
-                step_rec["timing"]["select_s"] = round(time.time() - t_phase, 1)
+                    merged_items = get_payload_items(merged_patch, update_mode)
+                    n_edits_merged = len(merged_items)
+                    step_rec["n_edits_merged"] = n_edits_merged
+                    step_rec["timing"]["aggregate_s"] = round(time.time() - t_phase, 1)
+                    print(f"    [3/6 done] merged {n_edits_merged} {payload_label(update_mode)}")
 
-                support_counts = [
-                    item.get("support_count", 0) for item in ranked_items if isinstance(item, dict)
-                ]
-                step_rec["support_counts"] = support_counts
-                if is_full_rewrite_minibatch_mode(update_mode):
-                    print(
-                        f"    [4/6 SELECT] skipped LR/select; "
-                        f"using {n_edits_ranked} merged {payload_label(update_mode)}"
-                    )
-                else:
-                    print(
-                        f"    [4/6 SELECT] "
-                        f"{n_edits_merged} -> {n_edits_ranked} {payload_label(update_mode)} "
-                        f"(budget={edit_budget}, lr_control={lr_control_mode})"
-                    )
-
-                # ⑤ UPDATE ─────────────────────────────────────────────────
-                t_phase = time.time()
-                rewrite_result = None
-                if update_mode == "rewrite_from_suggestions":
-                    rewrite_result = rewrite_skill_from_suggestions(
-                        current_skill,
-                        ranked_patch,
-                        step_buffer_context=step_buffer_context,
-                        env=cfg.get("env"),
-                        reasoning_effort=rewrite_reasoning_effort,
-                        max_completion_tokens=rewrite_max_completion_tokens,
-                    )
-                    if rewrite_result and rewrite_result.get("new_skill"):
-                        candidate_skill = rewrite_result["new_skill"]
-                        apply_report = []
-                        with open(os.path.join(step_dir, "rewrite_result.json"), "w") as f:
-                            json.dump(rewrite_result, f, ensure_ascii=False, indent=2)
+                    # ④ SELECT ─────────────────────────────────────────────────
+                    t_phase = time.time()
+                    lr_decision = None
+                    if is_full_rewrite_minibatch_mode(update_mode):
+                        edit_budget = None
+                        ranked_patch = merged_patch
+                        ranked_items = merged_items
+                        n_edits_ranked = len(ranked_items)
+                        step_rec["n_edits_ranked"] = n_edits_ranked
+                        step_rec["edit_budget"] = None
+                        step_rec["lr_control_mode"] = "none"
+                        with open(os.path.join(step_dir, "ranked_edits.json"), "w") as f:
+                            json.dump(ranked_patch, f, ensure_ascii=False, indent=2)
                     else:
-                        candidate_skill = current_skill
-                        apply_report = []
-                elif is_full_rewrite_minibatch_mode(update_mode):
-                    skill_candidates = get_payload_items(ranked_patch, update_mode)
-                    selected_candidate = next(
-                        (
-                            item for item in skill_candidates
-                            if isinstance(item, dict) and str(item.get("new_skill", "")).strip()
-                        ),
-                        None,
-                    )
-                    if selected_candidate:
-                        candidate_skill = str(selected_candidate["new_skill"]).rstrip() + "\n"
-                        apply_report = []
-                        rewrite_result = {
-                            "reasoning": ranked_patch.get("reasoning", ""),
-                            "change_summary": selected_candidate.get("change_summary", []),
-                            "title": selected_candidate.get("title", ""),
-                            "source_type": selected_candidate.get("source_type", ""),
-                        }
-                        with open(os.path.join(step_dir, "full_rewrite_result.json"), "w") as f:
-                            json.dump(
-                                {
-                                    "selected_candidate": selected_candidate,
-                                    "merged_patch": ranked_patch,
-                                },
-                                f,
-                                ensure_ascii=False,
-                                indent=2,
+                        if lr_control_mode == "autonomous":
+                            lr_decision = decide_autonomous_learning_rate(
+                                skill_content=current_skill,
+                                merged_patch=merged_patch,
+                                update_mode=update_mode,
+                                rollout_hard=agg_hard,
+                                rollout_soft=agg_soft,
+                                rollout_n=total_n,
+                                step_buffer_context=step_buffer_context,
+                                meta_skill_context=active_meta_skill,
                             )
-                    else:
-                        candidate_skill = current_skill
-                        apply_report = []
-                else:
-                    candidate_skill, apply_report = apply_patch_with_report(current_skill, ranked_patch)
-                with open(os.path.join(step_dir, "candidate_skill.md"), "w") as f:
-                    f.write(candidate_skill)
-                if apply_report:
-                    with open(os.path.join(step_dir, "edit_apply_report.json"), "w") as f:
-                        json.dump(apply_report, f, indent=2, ensure_ascii=False)
-
-                cand_hash = skill_hash(candidate_skill)
-                step_rec["candidate_hash"] = cand_hash
-                step_rec["candidate_skill_len"] = len(candidate_skill)
-                if rewrite_result:
-                    step_rec["rewrite_change_summary"] = rewrite_result.get("change_summary", [])
-                if apply_report:
-                    step_rec["edit_apply_summary"] = {
-                        "total": len(apply_report),
-                        "applied": sum(
-                            1 for row in apply_report if str(row.get("status", "")).startswith("applied")
-                        ),
-                        "skipped": sum(
-                            1 for row in apply_report if str(row.get("status", "")).startswith("skipped")
-                        ),
-                        "errors": sum(
-                            1 for row in apply_report if row.get("status") == "error"
-                        ),
-                    }
-                step_rec["timing"]["update_s"] = round(time.time() - t_phase, 1)
-                if (
-                    update_mode == "rewrite_from_suggestions"
-                    and rewrite_result is None
-                ) or (
-                    is_full_rewrite_minibatch_mode(update_mode)
-                    and rewrite_result is None
-                ):
-                    # Skill-aware: flush appendix notes before skipping (see
-                    # the skip_no_patches branch above).
-                    if use_skill_aware:
-                        current_skill = _flush_skill_aware_appendix(
-                            current_skill, all_raw_patches, step_rec, step_dir, cfg,
+                            edit_budget = int(lr_decision["learning_rate"])
+                            with open(os.path.join(step_dir, "lr_decision.json"), "w") as f:
+                                json.dump(lr_decision, f, ensure_ascii=False, indent=2)
+                            with open(os.path.join(out_root, "lr_history.jsonl"), "a") as f:
+                                f.write(json.dumps({
+                                    "step": global_step,
+                                    "epoch": epoch,
+                                    **lr_decision,
+                                }, ensure_ascii=False) + "\n")
+                        else:
+                            edit_budget = scheduler.step()
+                        ranked_patch = rank_and_select(
+                            current_skill, merged_patch,
+                            max_edits=edit_budget,
+                            update_mode=update_mode,
+                            meta_skill_context=active_meta_skill,
                         )
-                    step_rec["action"] = "skip_no_rewrite"
-                    step_rec["current_score"] = current_score
-                    step_rec["best_score"] = best_score
-                    step_rec["best_step"] = best_step
-                    step_rec["skill_len"] = len(current_skill)
-                    step_rec["wall_time_s"] = round(time.time() - step_t0, 1)
-                    history.append(step_rec)
-                    _save_history(out_root, history)
-                    _save_skill(out_root, global_step, current_skill)
-                    _persist_runtime_state(global_step)
-                    with open(os.path.join(step_dir, "step_record.json"), "w") as f:
-                        json.dump(step_rec, f, indent=2, ensure_ascii=False)
-                    print("    [skip] no usable rewrite generated — skill unchanged")
-                    continue
-                print(
-                    f"    [5/6 UPDATE] "
-                    f"skill_len {len(current_skill)} -> {len(candidate_skill)}"
-                )
+                        with open(os.path.join(step_dir, "ranked_edits.json"), "w") as f:
+                            json.dump(ranked_patch, f, ensure_ascii=False, indent=2)
+
+                        ranked_items = get_payload_items(ranked_patch, update_mode)
+                        n_edits_ranked = len(ranked_items)
+                        step_rec["n_edits_ranked"] = n_edits_ranked
+                        step_rec["edit_budget"] = edit_budget
+                        step_rec["lr_control_mode"] = lr_control_mode
+                        if lr_decision is not None:
+                            step_rec["lr_decision"] = lr_decision
+                    step_rec["timing"]["select_s"] = round(time.time() - t_phase, 1)
+
+                    support_counts = [
+                        item.get("support_count", 0) for item in ranked_items if isinstance(item, dict)
+                    ]
+                    step_rec["support_counts"] = support_counts
+                    if is_full_rewrite_minibatch_mode(update_mode):
+                        print(
+                            f"    [4/6 SELECT] skipped LR/select; "
+                            f"using {n_edits_ranked} merged {payload_label(update_mode)}"
+                        )
+                    else:
+                        print(
+                            f"    [4/6 SELECT] "
+                            f"{n_edits_merged} -> {n_edits_ranked} {payload_label(update_mode)} "
+                            f"(budget={edit_budget}, lr_control={lr_control_mode})"
+                        )
+
+                    # ⑤ UPDATE ─────────────────────────────────────────────────
+                    t_phase = time.time()
+                    rewrite_result = None
+                    if update_mode == "rewrite_from_suggestions":
+                        rewrite_result = rewrite_skill_from_suggestions(
+                            current_skill,
+                            ranked_patch,
+                            step_buffer_context=step_buffer_context,
+                            env=cfg.get("env"),
+                            reasoning_effort=rewrite_reasoning_effort,
+                            max_completion_tokens=rewrite_max_completion_tokens,
+                        )
+                        if rewrite_result and rewrite_result.get("new_skill"):
+                            candidate_skill = rewrite_result["new_skill"]
+                            apply_report = []
+                            with open(os.path.join(step_dir, "rewrite_result.json"), "w") as f:
+                                json.dump(rewrite_result, f, ensure_ascii=False, indent=2)
+                        else:
+                            candidate_skill = current_skill
+                            apply_report = []
+                    elif is_full_rewrite_minibatch_mode(update_mode):
+                        skill_candidates = get_payload_items(ranked_patch, update_mode)
+                        selected_candidate = next(
+                            (
+                                item for item in skill_candidates
+                                if isinstance(item, dict) and str(item.get("new_skill", "")).strip()
+                            ),
+                            None,
+                        )
+                        if selected_candidate:
+                            candidate_skill = str(selected_candidate["new_skill"]).rstrip() + "\n"
+                            apply_report = []
+                            rewrite_result = {
+                                "reasoning": ranked_patch.get("reasoning", ""),
+                                "change_summary": selected_candidate.get("change_summary", []),
+                                "title": selected_candidate.get("title", ""),
+                                "source_type": selected_candidate.get("source_type", ""),
+                            }
+                            with open(os.path.join(step_dir, "full_rewrite_result.json"), "w") as f:
+                                json.dump(
+                                    {
+                                        "selected_candidate": selected_candidate,
+                                        "merged_patch": ranked_patch,
+                                    },
+                                    f,
+                                    ensure_ascii=False,
+                                    indent=2,
+                                )
+                        else:
+                            candidate_skill = current_skill
+                            apply_report = []
+                    else:
+                        candidate_skill, apply_report = apply_patch_with_report(current_skill, ranked_patch)
+                    if use_skill_aware and skill_aware_gate_appendix:
+                        candidate_skill = _flush_skill_aware_appendix(
+                            candidate_skill, all_raw_patches, step_rec, step_dir, cfg,
+                        )
+                    with open(os.path.join(step_dir, "candidate_skill.md"), "w") as f:
+                        f.write(candidate_skill)
+                    if apply_report:
+                        with open(os.path.join(step_dir, "edit_apply_report.json"), "w") as f:
+                            json.dump(apply_report, f, indent=2, ensure_ascii=False)
+
+                    cand_hash = skill_hash(candidate_skill)
+                    step_rec["candidate_hash"] = cand_hash
+                    step_rec["candidate_skill_len"] = len(candidate_skill)
+                    if rewrite_result:
+                        step_rec["rewrite_change_summary"] = rewrite_result.get("change_summary", [])
+                    if apply_report:
+                        step_rec["edit_apply_summary"] = {
+                            "total": len(apply_report),
+                            "applied": sum(
+                                1 for row in apply_report if str(row.get("status", "")).startswith("applied")
+                            ),
+                            "skipped": sum(
+                                1 for row in apply_report if str(row.get("status", "")).startswith("skipped")
+                            ),
+                            "errors": sum(
+                                1 for row in apply_report if row.get("status") == "error"
+                            ),
+                        }
+                    step_rec["timing"]["update_s"] = round(time.time() - t_phase, 1)
+                    no_rewrite = (
+                        update_mode == "rewrite_from_suggestions"
+                        and rewrite_result is None
+                    ) or (
+                        is_full_rewrite_minibatch_mode(update_mode)
+                        and rewrite_result is None
+                    )
+                    if no_rewrite and (
+                        not (use_skill_aware and skill_aware_gate_appendix)
+                        or candidate_skill == current_skill
+                    ):
+                        if use_skill_aware and not skill_aware_gate_appendix:
+                            current_skill = _flush_skill_aware_appendix(
+                                current_skill, all_raw_patches, step_rec, step_dir, cfg,
+                            )
+                        step_rec["action"] = "skip_no_rewrite"
+                        step_rec["current_score"] = current_score
+                        step_rec["best_score"] = best_score
+                        step_rec["best_step"] = best_step
+                        step_rec["skill_len"] = len(current_skill)
+                        step_rec["wall_time_s"] = round(time.time() - step_t0, 1)
+                        history.append(step_rec)
+                        _save_history(out_root, history)
+                        _save_skill(out_root, global_step, current_skill)
+                        _persist_runtime_state(global_step)
+                        with open(os.path.join(step_dir, "step_record.json"), "w") as f:
+                            json.dump(step_rec, f, indent=2, ensure_ascii=False)
+                        print("    [skip] no usable rewrite generated — skill unchanged")
+                        continue
+                    if no_rewrite:
+                        step_rec["notes_only_candidate"] = True
+                    print(
+                        f"    [5/6 UPDATE] "
+                        f"skill_len {len(current_skill)} -> {len(candidate_skill)}"
+                    )
 
                 # ⑥ EVALUATE ───────────────────────────────────────────────
                 t_phase = time.time()
@@ -1643,7 +1707,7 @@ class ReflACTTrainer:
                 ):
                     best_origin = current_origin
 
-                if use_skill_aware:
+                if use_skill_aware and not skill_aware_gate_appendix:
                     current_skill = _flush_skill_aware_appendix(
                         current_skill, all_raw_patches, step_rec, step_dir, cfg,
                     )
@@ -1940,6 +2004,8 @@ class ReflACTTrainer:
                         prev_rollout_dir=prev_rollout_dir,
                         curr_rollout_dir=curr_rollout_dir,
                         comparison_pairs=comparison_pairs,
+                        traj_char_budget=longitudinal_traj_char_budget,
+                        parse_retries=longitudinal_parse_retries,
                     )
                     slow_time = round(time.time() - t_slow, 1)
 
@@ -2237,6 +2303,8 @@ class ReflACTTrainer:
                         curr_skill=epoch_last_step_skill,
                         comparison_pairs=epoch_comparison_pairs or [],
                         prev_meta_skill_content=prev_meta_skill,
+                        traj_char_budget=longitudinal_traj_char_budget,
+                        parse_retries=longitudinal_parse_retries,
                     )
                     meta_skill_time = round(time.time() - t_meta_skill, 1)
 

@@ -31,7 +31,7 @@ from skillopt_sleep.handoff_backend import PendingCalls
 from skillopt_sleep.harvest import format_harvest_note
 from skillopt_sleep.harvest_sources import harvest_for_config, normalize_transcript_source
 from skillopt_sleep.memory import ensure_skill_scaffold
-from skillopt_sleep.mine import group_tasks_by_skill_hint, mine
+from skillopt_sleep.mine import group_tasks_by_skill_hint, mine, normalize_task_split
 from skillopt_sleep.multi_skill import (
     BUDGET_REACHED,
     SKIPPED,
@@ -766,6 +766,7 @@ def run_sleep_cycle(
     cfg: Optional[SleepConfig] = None,
     *,
     seed_tasks: Optional[List[TaskRecord]] = None,
+    seed_tasks_from_harvest: bool = False,
     dry_run: bool = False,
     clock: Optional[float] = None,
     backend: Optional[Backend] = None,
@@ -773,15 +774,30 @@ def run_sleep_cycle(
     """Run one cycle, holding the shared state lock when the cycle may save."""
     cfg = cfg or load_config()
     if dry_run:
-        return _run_sleep_cycle(cfg, seed_tasks=seed_tasks, dry_run=dry_run, clock=clock, backend=backend)
+        return _run_sleep_cycle(
+            cfg,
+            seed_tasks=seed_tasks,
+            seed_tasks_from_harvest=seed_tasks_from_harvest,
+            dry_run=dry_run,
+            clock=clock,
+            backend=backend,
+        )
     with SleepState.lock(cfg.state_path, timeout=lock_timeout_for(cfg)):
-        return _run_sleep_cycle(cfg, seed_tasks=seed_tasks, dry_run=dry_run, clock=clock, backend=backend)
+        return _run_sleep_cycle(
+            cfg,
+            seed_tasks=seed_tasks,
+            seed_tasks_from_harvest=seed_tasks_from_harvest,
+            dry_run=dry_run,
+            clock=clock,
+            backend=backend,
+        )
 
 
 def _run_sleep_cycle(
     cfg: Optional[SleepConfig] = None,
     *,
     seed_tasks: Optional[List[TaskRecord]] = None,
+    seed_tasks_from_harvest: bool = False,
     dry_run: bool = False,
     clock: Optional[float] = None,
     backend: Optional[Backend] = None,
@@ -793,6 +809,8 @@ def _run_sleep_cycle(
     cfg : SleepConfig
     seed_tasks : optional pre-built TaskRecords (used by the experiment to
         inject a known persona instead of harvesting ~/.claude).
+    seed_tasks_from_harvest : the handoff driver already harvested this
+        night's tasks, so completing the night should advance its cursor.
     dry_run : harvest+mine+replay but DO NOT stage/adopt (report only).
     clock : fixed epoch seconds for deterministic timestamps in tests.
     backend : optional pre-built Backend; the handoff driver passes one so
@@ -922,6 +940,8 @@ def _run_sleep_cycle(
     digests: List[SessionDigest] = []
     if seed_tasks is not None:
         tasks = seed_tasks
+        for task in tasks:
+            task.split = normalize_task_split(task)
         n_sessions = 0
         _progress(cfg, f"using {len(tasks)} seeded tasks")
     else:
@@ -1022,10 +1042,12 @@ def _run_sleep_cycle(
         gate_no_regression=bool(cfg.get("gate_no_regression", False)),
     )
 
+    if seed_tasks is None or seed_tasks_from_harvest:
+        state.set_last_harvest(project, started, harvest_source)
+
     if not tasks:
         report.ended_at = _now_iso(clock)
         report.notes.append("no tasks mined — nothing to consolidate")
-        state.set_last_harvest(project, started, harvest_source)
         state.record_night({"night": night, "accepted": False, "n_tasks": 0})
         if not dry_run:
             state.save()
@@ -1063,7 +1085,7 @@ def _run_sleep_cycle(
             dream_rollouts=int(cfg.get("dream_rollouts", 1) or 1),
             dream_factor=int(cfg.get("dream_factor", 0) or 0),
             edit_budget=cfg.get("edit_budget", 4),
-            gate_metric=cfg.get("gate_metric", "mixed"),
+            gate_metric=str(cfg.get("gate_metric") or "mixed").strip().lower(),
             gate_mixed_weight=cfg.get("gate_mixed_weight", 0.5),
             gate_no_regression=cfg.get("gate_no_regression", False),
             gate_edit_ablation=cfg.get("gate_edit_ablation", False),
@@ -1171,7 +1193,7 @@ def _run_sleep_cycle(
                     dream_rollouts=int(cfg.get("dream_rollouts", 1) or 1),
                     dream_factor=int(cfg.get("dream_factor", 0) or 0),
                     edit_budget=cfg.get("edit_budget", 4),
-                    gate_metric=cfg.get("gate_metric", "mixed"),
+                    gate_metric=str(cfg.get("gate_metric") or "mixed").strip().lower(),
                     gate_mixed_weight=cfg.get("gate_mixed_weight", 0.5),
                     gate_no_regression=cfg.get("gate_no_regression", False),
                     gate_edit_ablation=cfg.get("gate_edit_ablation", False),
@@ -1350,7 +1372,6 @@ def _run_sleep_cycle(
                 )
         except Exception:
             pass
-        state.set_last_harvest(project, started, harvest_source)
         night_scores = (
             {"baseline": result.baseline_score, "candidate": result.candidate_score}
             if scores_measured

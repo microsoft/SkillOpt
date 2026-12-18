@@ -9,6 +9,8 @@ validation gate, vendored self-contained in ``skillopt_sleep.gate``.
 from __future__ import annotations
 
 import math
+from collections import defaultdict, deque
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
@@ -156,12 +158,20 @@ def _task_deltas(
     mixed_weight: float,
 ) -> List[dict]:
     """Compare candidate scores with the matching baseline validation tasks."""
-    baseline_by_id = {task.id: result for task, result in baseline_pairs}
-    candidate_by_id = {task.id: result for task, result in candidate_pairs}
+
+    def aligned_results(pairs: List[Tuple[TaskRecord, ReplayResult]]) -> Iterator[ReplayResult | None]:
+        # replay_batch returns the original records in input order. A task
+        # file can reuse an ID, and a caller can repeat the same record.
+        # Consume each result once, leaving missing rows unscored.
+        by_record: dict[int, deque[ReplayResult]] = defaultdict(deque)
+        for record, result in pairs:
+            by_record[id(record)].append(result)
+        for record in tasks:
+            results = by_record[id(record)]
+            yield results.popleft() if results else None
+
     out: List[dict] = []
-    for task in tasks:
-        baseline = baseline_by_id.get(task.id)
-        candidate = candidate_by_id.get(task.id)
+    for task, baseline, candidate in zip(tasks, aligned_results(baseline_pairs), aligned_results(candidate_pairs)):
         baseline_score = (
             select_gate_score(baseline.hard, baseline.soft, metric, mixed_weight)
             if baseline is not None
@@ -374,6 +384,8 @@ def consolidate(
         base_pairs = replay_batch(backend, val_tasks, skill, memory)
         base_hard, base_soft = aggregate_scores(base_pairs)
         holdout_detail = _holdout_detail(base_pairs)
+    # Sleep consolidation defaults missing/null gate_metric to "mixed", matching sleep config.
+    gate_metric = (gate_metric or "mixed").strip().lower()
     base_score = select_gate_score(base_hard, base_soft, gate_metric, gate_mixed_weight)
     if ev is not None:
         ev.log("gate", "baseline", gate_mode=("off" if gate_off else "on"),
