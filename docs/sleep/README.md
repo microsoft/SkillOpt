@@ -603,6 +603,24 @@ rule judge requires a tool call takes the tool route; there the rollout index
 is forwarded as `sample_id`, so a backend without a real tool loop (Pi, Azure)
 is asked K times and no longer reuses its first answer for every rollout.
 
+### Opt-in: agentic replay scaffold & three-valued outcomes
+
+Agentic replay (Refs #155) provides a disposable scratch copy lifecycle, three-valued outcome tracking (`pass`, `fail`, `inconclusive`), and a pairwise gate that distinguishes environmental constraints (such as budget exhaustion or fixture failures) from candidate-caused regressions.
+
+> **Scope Note:** This scaffold provides a disposable scratch copy (not an OS sandbox or container boundary) with no host execution by default. It requires an explicit boolean opt-in and git ≥ 2.25.
+
+| Config knob | Default | Description |
+|---|---|---|
+| `agentic_replay` | `false` | Strict boolean opt-in for agentic replay execution. |
+| `agentic_max_turns` | `10` | Maximum turns/actions per agentic replay. |
+| `agentic_max_tokens` | `0` | Cumulative token budget across replays (0 = unlimited). |
+| `agentic_timeout_sec` | `60.0` | Wall-clock timeout in seconds. |
+| `agentic_max_replays` | `5` | Budget cap on agentic replays per nightly run. |
+| `agentic_isolate_env` | `true` | Restrict subprocess environment to safe allowlist with isolated empty configuration directories. |
+| `agentic_min_actions` | `1` | Decidable action floor below which replay outcome is inconclusive. |
+| `agentic_fixture_root` | `""` | Explicit root path required to resolve directory fixtures safely. |
+| `agentic_min_coverage` | `0.5` | Minimum pairwise decidable validation fraction required for gate acceptance. |
+
 The nightly cycle persists task split exposure separately from the capped recall
 archive. Once a task has entered training, re-mining it or a recorded derivative
 cannot move it into validation or test; validation exposure likewise prevents
