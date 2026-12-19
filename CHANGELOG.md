@@ -53,6 +53,19 @@ All notable changes to SkillOpt are documented here. This project adheres to
   search setting. An API key echoed in an error body is redacted before the
   text reaches `fail_reason`, and the round deadline is checked again after
   each response.
+- **OfficeQA SpecStream search** as an opt-in `env.search_mode=specstream`
+  provider for `openai_chat`/`qwen_chat`. The default stays `offline` and no
+  config selects SpecStream automatically. Selecting it needs
+  `SPECSTREAM_API_KEY` and sends the generated search queries, one `POST` per
+  query with `speed=fast`, with that key in an `Authorization: Bearer` header
+  to SpecStream's web search endpoint. The task question is not sent. No key,
+  credential or account is bundled, a missing key fails the rollout before
+  the first model call, and service errors fail the rollout with no fallback.
+  Redirects are not followed, an API key echoed in an error body is redacted,
+  and one `search_timeout_seconds` deadline, checked again after each
+  response, covers each round. It uses the core `httpx` dependency, so it
+  needs no extra. Its scores are not directly comparable to the paper's
+  Google-backed search setting.
 - **SkillOpt-Sleep paired A/B evalkit** (`python -m skillopt_sleep.evalkit`):
   McNemar plus percentile-bootstrap CIs on a fixed task manifest, with
   task-cluster multi-seed inference and seeded null calibration for exact-test
