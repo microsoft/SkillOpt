@@ -154,6 +154,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- Slow-update guidance that contains a protected-region marker no longer
+  closes the region early. The marker is removed before the guidance is
+  written, so the rest of the guidance stays inside the region.
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.
