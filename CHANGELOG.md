@@ -355,6 +355,14 @@ All notable changes to SkillOpt are documented here. This project adheres to
   symlinked `~/code/app` (or `/tmp/x` on macOS) found none of the project's
   sessions, and a `run` still moved the checkpoint. `$HOME` and `/` are still
   never matched as an ancestor of the project, under either spelling (#464).
+- The Devin harvest keeps every reply with the prompt it answers. It paired the
+  Nth user message with the Nth agent message, so when Devin sent more than one
+  message in a turn, the extra ones were dropped or moved to the next prompt,
+  and the mined task's `attempted_solution` came from the wrong message. Agent
+  messages are now grouped by turn and written in order, and session start
+  and end times are unchanged. A prompt with no reply gets an empty assistant
+  record instead of `[no reply recorded]`, which the miner took as the
+  agent's answer (#545).
 - The `claude_code_exec` target treats a non-zero `claude -p` exit as a failed
   call. In text mode the CLI prints an error result such as `API Error: 529 ...`
   or `Execution error` to stdout and exits 1, and that text was returned as the
