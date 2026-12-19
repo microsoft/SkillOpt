@@ -154,6 +154,12 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- Appendix notes in a second appendix block are kept.
+  `extract_appendix_notes` read only the first `<!-- APPENDIX_START -->` /
+  `<!-- APPENDIX_END -->` pair, but `append_to_appendix_field` removes every
+  pair and writes one block back, so the notes in any later block were dropped
+  on the next append. Notes are now read from every block, and the merged
+  result is deduplicated as before.
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.
