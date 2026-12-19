@@ -154,6 +154,8 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- LiveMathematicianBench items with more than seven choices load and shuffle
+  without an `IndexError`. Choice labels now run through the whole alphabet.
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.
