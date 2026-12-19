@@ -52,7 +52,7 @@ from skillopt_sleep.staging import (
     write_staging,
 )
 from skillopt_sleep.staging import adopt as adopt_staging
-from skillopt_sleep.state import SleepState, _now_iso
+from skillopt_sleep.state import SleepState, _now_iso, lock_timeout_for
 from skillopt_sleep.types import SessionDigest, SleepReport, TaskRecord
 
 _ANSI_ESCAPE_RE = re.compile(
@@ -763,6 +763,37 @@ def _history_for_skill_group(
 
 
 def run_sleep_cycle(
+    cfg: Optional[SleepConfig] = None,
+    *,
+    seed_tasks: Optional[List[TaskRecord]] = None,
+    seed_tasks_from_harvest: bool = False,
+    dry_run: bool = False,
+    clock: Optional[float] = None,
+    backend: Optional[Backend] = None,
+) -> CycleOutcome:
+    """Run one cycle, holding the shared state lock when the cycle may save."""
+    cfg = cfg or load_config()
+    if dry_run:
+        return _run_sleep_cycle(
+            cfg,
+            seed_tasks=seed_tasks,
+            seed_tasks_from_harvest=seed_tasks_from_harvest,
+            dry_run=dry_run,
+            clock=clock,
+            backend=backend,
+        )
+    with SleepState.lock(cfg.state_path, timeout=lock_timeout_for(cfg)):
+        return _run_sleep_cycle(
+            cfg,
+            seed_tasks=seed_tasks,
+            seed_tasks_from_harvest=seed_tasks_from_harvest,
+            dry_run=dry_run,
+            clock=clock,
+            backend=backend,
+        )
+
+
+def _run_sleep_cycle(
     cfg: Optional[SleepConfig] = None,
     *,
     seed_tasks: Optional[List[TaskRecord]] = None,
