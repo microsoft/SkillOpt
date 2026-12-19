@@ -154,6 +154,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- A slow-update reply whose `slow_update_content` is only whitespace is now
+  treated as unparsable, so `longitudinal_parse_retries` asks again. It was
+  previously accepted and produced an empty update.
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.
