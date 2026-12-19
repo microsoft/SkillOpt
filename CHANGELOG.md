@@ -154,6 +154,8 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- Setting `optimizer.meta_learning_rate` now emits a warning that it has no
+  effect. The value was previously accepted and ignored without any message.
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.
