@@ -1,0 +1,37 @@
+_base_: ../_base_/default.yaml
+model:
+  backend: openai_compatible
+  optimizer: us.openai.gpt-6.2-astra
+  target: us.anthropic.claude-haiku-5-5
+  reasoning_effort: ""
+train:
+  num_epochs: 1
+  batch_size: 1
+  train_size: 1
+gradient:
+  minibatch_size: 1
+  analyst_workers: 1
+optimizer:
+  learning_rate: 2
+  min_learning_rate: 2
+  lr_scheduler: constant
+  use_slow_update: false
+  use_meta_skill: false
+evaluation:
+  use_gate: true
+  gate_metric: hard
+  use_semantic_density: false
+  eval_test: false
+  sel_env_num: 1
+env:
+  name: dokimi
+  skill_init: export/seed-body.md
+  split_mode: split_dir
+  split_dir: train/splits
+  dokimi_tasks_root: train/tasks
+  dokimi_skill_bundle: export/seed/
+  dokimi_python: ../dokimi/.venv/bin/python
+  dokimi_cli: ../dokimi/dokimi/cli.py
+  dokimi_timeout_sec: 900
+  dokimi_reps: 1
+  dokimi_loading: forced
