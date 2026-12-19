@@ -154,6 +154,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- The semantic density of a skill is no longer inflated when the skill is written
+  mostly in Chinese, Japanese or Korean. The denominator counted only ASCII words,
+  so one English keyword such as `MUST` made such a skill's density about five times
+  that of an equivalent English skill. Each CJK, kana or hangul character now counts
+  as one word (thanks @Shizoqua).
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.
