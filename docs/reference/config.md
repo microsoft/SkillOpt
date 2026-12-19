@@ -225,8 +225,9 @@ corpus and makes no network search call.
 | `env.search_mode: azure_search` | Use the model-provided Azure search path. |
 | `env.search_mode: parallel` | Opt in to Parallel's hosted Search MCP. Requires `openai_chat` or `qwen_chat` and the `parallel` extra. |
 | `env.search_mode: keenable` | Opt in to Keenable's search API. Requires `openai_chat` or `qwen_chat`; no extra and no key needed. |
-| `env.search_timeout_seconds` | Whole MCP discovery/search deadline in seconds (default `20`); for `keenable`, the deadline for all queries of one round. |
-| `env.search_max_num_results` | Maximum number of Parallel evidence results per round, or Keenable results per query (default `4`). For Keenable a round can therefore carry up to `max_queries_per_turn × search_max_num_results` results: 16 with the defaults, up to about 97k characters of evidence. |
+| `env.search_mode: tapline` | Opt in to Tapline's Brave web search API. Requires `openai_chat` or `qwen_chat` and `TAPLINE_API_KEY`; no extra needed. |
+| `env.search_timeout_seconds` | Whole MCP discovery/search deadline in seconds (default `20`); for `keenable` and `tapline`, the deadline for all queries of one round. |
+| `env.search_max_num_results` | Maximum number of Parallel evidence results per round, or Keenable or Tapline results per query (default `4`; at most `20` for Tapline). For Keenable a round can therefore carry up to `max_queries_per_turn × search_max_num_results` results: 16 with the defaults, up to about 97k characters of evidence. |
 | `env.max_queries_per_turn` / `env.max_tool_turns` | Bound model-requested queries and model rounds. |
 
 #### Parallel Search MCP (opt-in)
@@ -289,6 +290,41 @@ account. Rate-limit and other service errors fail the rollout with a search
 diagnostic; an explicit provider never silently falls back to another one.
 
 Keenable search does not require a local OfficeQA document corpus; parsed
+source-page context is included when that corpus is available. This mode
+changes the evidence source, so its scores are not directly comparable to,
+and are not a reproduction of, the paper's Google-backed search setting.
+
+#### Tapline search (opt-in)
+
+[Tapline](https://tapline.sh) web search is never selected automatically, by
+default or by `auto`. It is used only when you set `env.search_mode=tapline`
+explicitly, for example with `--cfg-options env.search_mode=tapline`, and it
+needs `TAPLINE_API_KEY`; selecting the mode without that variable fails the
+rollout before the first model call. It calls a plain HTTPS JSON API through
+the core `httpx` dependency, so it needs no extra. SkillOpt bundles no Tapline
+API key, credential or account; if you enable this mode, you use the service
+under [Tapline's own terms](https://tapline.sh/terms).
+
+**Data boundary.** When this mode is selected, each search round sends each
+query from the model's generated `<search_queries>` to
+`https://api.tapline.sh/v1/brave-search/search`, one HTTPS `GET` per query,
+which returns Brave web results. A request carries exactly:
+
+- the query text as the `query` URL parameter;
+- your `TAPLINE_API_KEY`, in an `X-API-Key` header;
+- SkillOpt's `User-Agent` (`SkillOpt/<version> (+https://github.com/microsoft/SkillOpt)`)
+  and httpx's standard transport headers.
+
+SkillOpt does not send the task question, the OfficeQA corpus or any other
+credential as such. A generated query is model output, though, so it can
+repeat text from the question, from the provided document context or from the
+skill. Each request spends credits from the key's account; the
+[endpoint reference](https://api.tapline.sh/docs) lists the cost of each call,
+and the balance check (`/v1/account/credits`) is free. Rate-limit, credit and
+other service errors fail the rollout with a search diagnostic; an explicit
+provider never silently falls back to another one.
+
+Tapline search does not require a local OfficeQA document corpus; parsed
 source-page context is included when that corpus is available. This mode
 changes the evidence source, so its scores are not directly comparable to,
 and are not a reproduction of, the paper's Google-backed search setting.
