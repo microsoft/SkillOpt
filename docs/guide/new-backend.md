@@ -30,6 +30,7 @@ A single `base_url` + `api_key` pair lets you point SkillOpt at, for example:
 | OrcaRouter | `https://api.orcarouter.ai/v1` | `openai/gpt-5.5` |
 | Cheaper Inference | `https://api.cheaperinference.com/v1` | `gpt-5.4-mini` |
 | Standard Compute | `https://api.stdcmpt.com/v1` | `deepseek/deepseek-v4-flash` |
+| Requesty | `https://router.requesty.ai/v1` | `openai/gpt-5.4-mini` |
 
 [OrcaRouter](https://www.orcarouter.ai) exposes OpenAI, Anthropic, Google,
 DeepSeek and other models behind one OpenAI-compatible endpoint. Its model IDs
@@ -48,6 +49,15 @@ The `StandardCompute` router model may route the baseline and candidate to
 different underlying models, so results are not reproducible; pin a model ID
 for training and evaluation. See its [docs](https://docs.standardcompute.com)
 for setup.
+
+[Requesty](https://www.requesty.ai) model IDs are namespaced by upstream
+provider, so pass an ID exactly as listed by
+`GET https://router.requesty.ai/v1/models` (e.g. `openai/gpt-5.4-mini`).
+Requesty also accepts [fallback policies](https://docs.requesty.ai/features/fallback-policies)
+(`policy/<name>`), which can serve a request from a different model; pin a model
+ID for training and evaluation so the baseline and candidate use the same model.
+`https://router.eu.requesty.ai/v1` is the EU endpoint. See its
+[docs](https://docs.requesty.ai) for setup.
 
 ### Python API
 
