@@ -53,12 +53,19 @@ _TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "grep",
-            "description": "Search a local text document for a literal pattern and return matching lines.",
+            "description": (
+                "Search a local text document for a pattern and return matching lines. "
+                "The pattern is a literal, case-insensitive substring unless regex is true."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "pattern": {"type": "string"},
                     "path": {"type": "string"},
+                    "regex": {
+                        "type": "boolean",
+                        "description": "Treat pattern as a case-insensitive regular expression.",
+                    },
                 },
                 "required": ["pattern", "path"],
             },

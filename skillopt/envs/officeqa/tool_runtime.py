@@ -534,19 +534,32 @@ def run_tool(name: str, arguments: dict, *, allowed_roots: list[str], allowed_fi
         return f"read(path={path!r}, start={start}, limit={limit})", excerpt[:_MAX_READ_CHARS] or "[empty file]"
 
     if name == "grep":
-        pattern = str(arguments.get("pattern") or "").lower()
+        raw_pattern = str(arguments.get("pattern") or "")
+        # Lowercase only the literal form. Lowering a regex would change its
+        # meaning, for example \D would become \d.
+        use_regex = arguments.get("regex") is True
+        pattern = raw_pattern if use_regex else raw_pattern.lower()
         path = str(arguments.get("path") or "")
         if not pattern or not path:
             return f"grep(pattern={pattern!r}, path={path!r})", "[grep error: missing pattern or path]"
         if not _is_allowed(path, allowed_roots, allowed_files):
             return f"grep(pattern={pattern!r}, path={path!r})", "[grep error: path not allowed]"
+        matcher = None
+        if use_regex:
+            try:
+                compiled = re.compile(pattern, re.IGNORECASE)
+            except re.error as exc:
+                return f"grep(pattern={pattern!r}, path={path!r}, regex=True)", f"[grep error: invalid regex: {exc}]"
+            matcher = compiled.search
         matches: list[str] = []
         with open(path, encoding="utf-8") as f:
             for idx, line in enumerate(f, start=1):
-                if pattern in line.lower():
+                found = matcher(line) if matcher else pattern in line.lower()
+                if found:
                     matches.append(f"{idx}: {line.rstrip()}")
                 if len(matches) >= _MAX_GREP_MATCHES:
                     break
-        return f"grep(pattern={pattern!r}, path={path!r})", "\n".join(matches) if matches else "[no matches]"
+        cmd = f"grep(pattern={pattern!r}, path={path!r}, regex={use_regex})"
+        return cmd, "\n".join(matches) if matches else "[no matches]"
 
     return name, f"[tool error: unknown tool {name}]"
