@@ -175,6 +175,7 @@ forwarded consistently to both SDK and CLI execution paths.
 | `optimizer.slow_update_gate_with_selection` | bool | `false` | Gate slow-update guidance on the selection split (paper setting: `true`); `false` writes it unconditionally and re-measures the current skill with one selection rollout per epoch boundary |
 | `optimizer.longitudinal_pair_policy` | str | `mixed` | `mixed`, `changed`, or `unchanged` |
 | `optimizer.longitudinal_traj_char_budget` | int | `0` | Total characters of the trajectories shown to the slow update and meta skill; `0` shows them in full, `>0` middle-clips the longest ones to a common cap |
+| `gradient.reflection_traj_char_budget` | int | `0` | Per-trajectory character budget for normal reflection; `0` is off, `>0` preserves the beginning and end with a marked middle omission |
 | `optimizer.longitudinal_parse_retries` | int | `0` | Extra slow-update / meta-skill calls when the answer has no parsable content; a failed call is not retried |
 | `optimizer.use_meta_skill` | bool | `true` | Cross-epoch optimizer memory |
 | `optimizer.use_skill_aware_reflection` | bool | `false` | Enable skill-defect vs execution-lapse routing |
@@ -194,6 +195,11 @@ forwarded consistently to both SDK and CLI execution paths.
 | `evaluation.sel_env_num` | int | `0` | Selection size; `0` uses the full split |
 | `evaluation.test_env_num` | int | `0` | Test size; `0` uses the full split |
 | `evaluation.eval_test` | bool | `true` | Run final test evaluation |
+| `evaluation.eval_cache` | bool | `false` | Opt in to reusing stochastic agent evaluation samples |
+| `evaluation.eval_cache_dir` | str | empty | Cache directory; empty uses `<out_root>/eval_cache` |
+| `evaluation.sequential_validation` | bool | `false` | Probe candidate first and skip the remainder when clearly weak |
+| `evaluation.parallel_test_suites` | bool | `false` | Run distinct baseline/best/final test suites concurrently |
+| `evaluation.max_concurrent_requests` | int | `0` | Process-wide target-call cap; `0` is unlimited |
 
 ## Environment (`env`)
 

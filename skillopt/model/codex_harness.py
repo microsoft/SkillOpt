@@ -2013,49 +2013,52 @@ def run_target_exec(
     full_auto: bool | None = None,
     allow_file_edits: bool = False,
 ) -> tuple[str, str]:
-    backend = get_target_backend()
-    if backend == "codex_exec":
-        return run_codex_exec(
-            work_dir=work_dir,
-            prompt=prompt,
-            model=model,
-            timeout=timeout,
-            images=images,
-            data_dirs=data_dirs,
-            sandbox=sandbox,
-            full_auto=full_auto,
-        )
-    if backend == "claude_code_exec":
-        return run_claude_code_exec(
-            work_dir=work_dir,
-            prompt=prompt,
-            model=model,
-            timeout=timeout,
-            images=images,
-            data_dirs=data_dirs,
-            allowed_tools=allowed_tools,
-            permission_mode=permission_mode,
-            allow_file_edits=allow_file_edits,
-        )
-    if backend == "cursor_exec":
-        return run_cursor_exec(
-            work_dir=work_dir,
-            prompt=prompt,
-            model=model,
-            timeout=timeout,
-            images=images,
-            data_dirs=data_dirs,
-            sandbox=sandbox,
-            allow_file_edits=allow_file_edits,
-        )
-    if backend == "copilot_exec":
-        return run_copilot_exec(
-            work_dir=work_dir,
-            prompt=prompt,
-            model=model,
-            timeout=timeout,
-            images=images,
-            data_dirs=data_dirs,
-            allow_file_edits=allow_file_edits,
-        )
-    raise ValueError(f"Unsupported exec backend: {backend}")
+    from skillopt.model.request_budget import target_request_slot
+
+    with target_request_slot():
+        backend = get_target_backend()
+        if backend == "codex_exec":
+            return run_codex_exec(
+                work_dir=work_dir,
+                prompt=prompt,
+                model=model,
+                timeout=timeout,
+                images=images,
+                data_dirs=data_dirs,
+                sandbox=sandbox,
+                full_auto=full_auto,
+            )
+        if backend == "claude_code_exec":
+            return run_claude_code_exec(
+                work_dir=work_dir,
+                prompt=prompt,
+                model=model,
+                timeout=timeout,
+                images=images,
+                data_dirs=data_dirs,
+                allowed_tools=allowed_tools,
+                permission_mode=permission_mode,
+                allow_file_edits=allow_file_edits,
+            )
+        if backend == "cursor_exec":
+            return run_cursor_exec(
+                work_dir=work_dir,
+                prompt=prompt,
+                model=model,
+                timeout=timeout,
+                images=images,
+                data_dirs=data_dirs,
+                sandbox=sandbox,
+                allow_file_edits=allow_file_edits,
+            )
+        if backend == "copilot_exec":
+            return run_copilot_exec(
+                work_dir=work_dir,
+                prompt=prompt,
+                model=model,
+                timeout=timeout,
+                images=images,
+                data_dirs=data_dirs,
+                allow_file_edits=allow_file_edits,
+            )
+        raise ValueError(f"Unsupported exec backend: {backend}")
