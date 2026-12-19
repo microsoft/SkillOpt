@@ -154,6 +154,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- A dataset file that holds a single record, as one JSON object or as one
+  JSONL line, now loads as one item. It was previously split into the
+  record's field values.
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.
