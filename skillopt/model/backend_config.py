@@ -136,10 +136,8 @@ CLAUDE_CODE_EXEC_MAX_THINKING_TOKENS = max(
 )
 
 
-def set_optimizer_backend(backend: str) -> None:
-    global OPTIMIZER_BACKEND
-    OPTIMIZER_BACKEND = normalize_backend_name(backend or "openai_chat")
-    if OPTIMIZER_BACKEND not in {
+SUPPORTED_OPTIMIZER_BACKENDS = frozenset(
+    {
         "openai_chat",
         "claude_chat",
         "qwen_chat",
@@ -148,7 +146,15 @@ def set_optimizer_backend(backend: str) -> None:
         "copilot_chat",
         "codex_exec",
         "claude_code_exec",
-    }:
+    }
+)
+SUPPORTED_TARGET_BACKENDS = SUPPORTED_OPTIMIZER_BACKENDS | {"cursor_exec", "copilot_exec"}
+
+
+def set_optimizer_backend(backend: str) -> None:
+    global OPTIMIZER_BACKEND
+    OPTIMIZER_BACKEND = normalize_backend_name(backend or "openai_chat")
+    if OPTIMIZER_BACKEND not in SUPPORTED_OPTIMIZER_BACKENDS:
         raise ValueError(
             f"Unsupported optimizer backend: {OPTIMIZER_BACKEND!r}. "
             "Supported values are 'openai_chat', 'claude_chat', 'qwen_chat', 'minimax_chat', "
@@ -164,7 +170,7 @@ def get_optimizer_backend() -> str:
 def set_target_backend(backend: str) -> None:
     global TARGET_BACKEND
     TARGET_BACKEND = normalize_backend_name(backend or "openai_chat")
-    if TARGET_BACKEND not in {"openai_chat", "claude_chat", "qwen_chat", "minimax_chat", "openai_compatible", "copilot_chat", "codex_exec", "claude_code_exec", "cursor_exec", "copilot_exec"}:
+    if TARGET_BACKEND not in SUPPORTED_TARGET_BACKENDS:
         raise ValueError(
             f"Unsupported target backend: {TARGET_BACKEND!r}. "
             "Supported values are 'openai_chat', 'claude_chat', 'qwen_chat', 'minimax_chat', "
