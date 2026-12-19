@@ -154,6 +154,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- Chat backends that use the Responses API now send multimodal user content
+  as input parts. Text parts become `input_text` and image parts become
+  `input_image`, instead of the Python repr of the parts list.
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.
