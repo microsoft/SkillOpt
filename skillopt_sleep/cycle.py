@@ -469,7 +469,13 @@ def _render_report_md(report: SleepReport, cfg: SleepConfig) -> str:
     if train_check and str(cfg.get("gate_mode", "on")).strip().lower() not in {
         "off", "none", "false", "greedy",
     }:
-        lines.insert(-1, f"- training-side check: enabled (margin {train_margin})")
+        if report.holdout_leaked:
+            # The check needs a validation slice disjoint from training, and
+            # this night's was not, so no candidate was checked.
+            lines.insert(-1, "- training-side check: skipped (validation slice "
+                             "was not disjoint from training)")
+        else:
+            lines.insert(-1, f"- training-side check: enabled (margin {train_margin})")
     gate_on = str(cfg.get("gate_mode", "on")).strip().lower() not in {
         "off", "none", "false", "greedy",
     }

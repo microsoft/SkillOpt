@@ -10,7 +10,7 @@ import os
 import pytest
 
 import skillopt_sleep.cycle as cycle_module
-from skillopt_sleep.backend import Backend, DualBackend
+from skillopt_sleep.backend import Backend, DualBackend, MockBackend
 from skillopt_sleep.config import DEFAULTS, load_config
 from skillopt_sleep.consolidate import (
     TRAIN_CHECK_MIN_NET_REGRESSED,
@@ -51,7 +51,8 @@ class ScriptedBackend(Backend):
     def __init__(self, script: dict[str, tuple[float, ...]], propose_memory: bool = False):
         self.script = script
         self.propose_memory = propose_memory
-        self.calls: list[tuple[str, str]] = []       # (task id, phase)
+        self.calls: list[tuple[str, str]] = []       # attempts: (task id, phase)
+        self.judged: list[tuple[str, str]] = []      # judge calls: (task id, phase)
 
     def attempt(self, task, skill, memory, sample_id: int = 0) -> str:
         self.calls.append((task.id, self.evidence_phase))
@@ -61,6 +62,7 @@ class ScriptedBackend(Backend):
         return repr(scores[min(state, len(scores) - 1)])
 
     def judge(self, task, response):
+        self.judged.append((task.id, self.evidence_phase))
         score = float(response)
         return score, score, "matched" if score >= 1.0 else "did not match"
 
@@ -262,7 +264,67 @@ def test_margin_zero_rejects_any_broad_drop() -> None:
     assert zero.gate_trials[0]["train_check"]["blocked"] is True
 
 
-def test_one_task_flipping_can_never_reject() -> None:
+class HardSoftBackend(ScriptedBackend):
+    """A scripted backend whose scores are ``(hard, soft)`` pairs, so a task's
+    soft score can move while its hard score stays where it was."""
+
+    def judge(self, task, response):
+        self.judged.append((task.id, self.evidence_phase))
+        hard, soft = json.loads(response)
+        return float(hard), float(soft), "scripted"
+
+    def attempt(self, task, skill, memory, sample_id: int = 0) -> str:
+        self.calls.append((task.id, self.evidence_phase))
+        scores = self.script[task.id]
+        return json.dumps(scores[1 if SKILL_RULE in skill else 0])
+
+
+# One of five training tasks flips from right to wrong; a second one moves its
+# soft score by 0.01 and keeps its hard score.
+_FLIP = {"v1": ((0, 0.0), (1, 1.0)), "t0": ((1, 1.0), (0, 0.0)),
+         **{f"t{i}": ((1, 1.0), (1, 1.0)) for i in range(2, 5)}}
+_FLIP_AND_SOFT_DIP = {**_FLIP, "t1": ((1, 1.0), (1, 0.99))}
+_FLIP_AND_SOFT_GAIN = {**_FLIP, "t1": ((1, 0.98), (1, 0.99))}
+
+
+def _hard_soft_run(script, metric):
+    backend = HardSoftBackend(script)
+    tasks = [_task(f"t{i}", "train") for i in range(5)] + [_task("v1", "val")]
+    result = consolidate(backend, tasks, SKILL, MEMORY, gate_metric=metric,
+                         evolve_memory=False, gate_train_check=True)
+    return result.gate_trials[0]["train_check"], result
+
+
+@pytest.mark.parametrize("script", [_FLIP_AND_SOFT_DIP, _FLIP_AND_SOFT_GAIN])
+def test_under_the_hard_metric_a_soft_change_on_a_second_task_does_not_count(script) -> None:
+    check, result = _hard_soft_run(script, "hard")
+
+    assert (check["n_regressed"], check["n_improved"]) == (1, 0)
+    assert check["regressed"] is True and check["blocked"] is False
+    assert result.accepted is True
+
+
+def test_under_the_mixed_metric_one_flip_and_a_small_soft_dip_reject() -> None:
+    # Any strict decrease of a task's gate score counts as worse, and under
+    # ``mixed`` a 0.01 soft dip is one: two worse, none better.
+    check, result = _hard_soft_run(_FLIP_AND_SOFT_DIP, "mixed")
+
+    assert (check["n_regressed"], check["n_improved"]) == (2, 0)
+    assert check["baseline_score"] - check["candidate_score"] == pytest.approx(0.201)
+    assert check["blocked"] is True
+    assert result.gate_trials[0]["blocked_by_train_check"] is True
+    assert result.accepted is False
+
+
+def test_under_the_mixed_metric_the_same_flip_and_a_small_soft_gain_do_not() -> None:
+    check, result = _hard_soft_run(_FLIP_AND_SOFT_GAIN, "mixed")
+
+    assert (check["n_regressed"], check["n_improved"]) == (1, 1)
+    assert check["regressed"] is True and check["blocked"] is False
+    assert result.accepted is True
+
+
+def test_under_the_hard_metric_one_task_flipping_can_never_reject() -> None:
     # One of five training tasks goes from right to wrong. The mean drops by
     # 0.2, more than the margin, but a single task is not enough to reject.
     script = {"v1": (0.0, 1.0), "t0": (1.0, 0.0),
@@ -442,6 +504,28 @@ def test_with_a_dual_backend_the_check_replays_on_the_target_only() -> None:
     assert optimizer.calls == []
 
 
+def test_with_a_dual_backend_the_optimizer_judges_the_check_replay() -> None:
+    # A DualBackend sends every judgement that is not a local rule or exact
+    # match to the optimizer, so the check's replay costs one optimizer judge
+    # call per training task on top of the target's attempts.
+    def night(**kwargs):
+        target, optimizer = ScriptedBackend(HELPFUL), ScriptedBackend(HELPFUL)
+        tasks = [_task(f"t{i}", "train") for i in range(5)] + [_task("v1", "val")]
+        consolidate(DualBackend(target, optimizer), tasks, SKILL, MEMORY,
+                    gate_metric="hard", evolve_memory=False, **kwargs)
+        return target, optimizer
+
+    target_off, optimizer_off = night()
+    target_on, optimizer_on = night(gate_train_check=True)
+
+    assert target_off.judged == [] and target_on.judged == []
+    assert optimizer_off.calls == [] and optimizer_on.calls == []
+    in_check = [t for t, phase in optimizer_on.judged if phase == "gate_train_check:skill"]
+    assert sorted(in_check) == [f"t{i}" for i in range(5)]
+    assert len(optimizer_on.judged) - len(optimizer_off.judged) == 5
+    assert len(target_on.calls) - len(target_off.calls) == 5
+
+
 def _skill_then_memory(script):
     backend = ScriptedBackend(script, propose_memory=True)
     tasks = [_task(f"t{i}", "train") for i in range(5)] + [_task("v1", "val")]
@@ -471,6 +555,33 @@ def test_memory_candidate_is_compared_with_the_accepted_skill() -> None:
     # the baseline arm is the post-skill training replay the night already runs
     assert ("t0", "train_post_skill") in backend.calls
     assert ("t0", "gate_train_check:memory") in backend.calls
+
+
+def test_memory_baseline_is_the_post_skill_replay_on_a_backend_without_a_cache() -> None:
+    # The skill is accepted with every training task passing its check. This
+    # backend has no attempt cache, and its next draw of the same documents
+    # (the post-skill training replay) loses t0. The memory candidate is
+    # compared with that replay, not with the draw that passed the skill.
+    class Redraws(ScriptedBackend):
+        def attempt(self, task, skill, memory, sample_id: int = 0) -> str:
+            answer = super().attempt(task, skill, memory, sample_id)
+            if self.evidence_phase == "train_post_skill" and task.id == "t0":
+                return repr(0.0)
+            return answer
+
+    script = {"v1": (0.0, 0.5, 1.0), **{f"t{i}": (0.0, 1.0, 1.0) for i in range(5)}}
+    backend = Redraws(script, propose_memory=True)
+    tasks = [_task(f"t{i}", "train") for i in range(5)] + [_task("v1", "val")]
+    result = consolidate(backend, tasks, SKILL, MEMORY, gate_metric="hard",
+                         evolve_memory=True, gate_train_check=True)
+
+    skill_trial, memory_trial, _final = result.gate_trials
+    assert skill_trial["train_check"]["candidate_score"] == 1.0
+    assert memory_trial["target"] == "memory"
+    assert memory_trial["train_check"]["baseline_score"] == pytest.approx(0.8)
+    assert memory_trial["train_check"]["candidate_score"] == 1.0
+    assert (memory_trial["train_check"]["n_regressed"],
+            memory_trial["train_check"]["n_improved"]) == (0, 1)
 
 
 def test_a_blocked_skill_does_not_become_the_memory_baseline() -> None:
@@ -621,9 +732,19 @@ def test_report_header_reflects_whether_the_check_can_run(tmp_path) -> None:
     null_margin = _render_report_md(
         report, _cfg(tmp_path, gate_train_check=True, gate_train_margin=None))
 
+    leaked_report = SleepReport(night=1, project="p", started_at="t", n_sessions=0,
+                                n_tasks=6, holdout_leaked=True)
+    leaked = _render_report_md(leaked_report, _cfg(tmp_path, gate_train_check=True))
+    leaked_off = _render_report_md(leaked_report, _cfg(tmp_path))
+
     assert "training-side check" not in off
     assert "training-side check" not in gate_off
     assert "- training-side check: enabled (margin 0.1)" in null_margin
+    # A night whose validation slice overlapped training ran no check.
+    assert ("- training-side check: skipped (validation slice was not disjoint "
+            "from training)") in leaked
+    assert "training-side check: enabled" not in leaked
+    assert "training-side check" not in leaked_off
 
 
 # ── nightly cycle ────────────────────────────────────────────────────────────
@@ -731,3 +852,79 @@ def test_cycle_reads_the_settings_from_a_config_file(tmp_path, monkeypatch) -> N
     _night(tmp_path)
 
     assert [(k["gate_train_check"], k["gate_train_margin"]) for k in seen] == [(True, 0.25)]
+
+
+# ── the night's token budget ─────────────────────────────────────────────────
+
+
+class _Metered(MockBackend):
+    """The mock backend with a token counter: every attempt that is not a
+    repeat of the same task, skill and memory bills ``COST``, and so does a
+    reflect call. The mock judge is local and free."""
+
+    COST = 100
+
+    def __init__(self) -> None:
+        self.billed: list[str] = []
+        self._seen: set = set()
+
+    def attempt(self, task, skill, memory, sample_id=0):
+        key = (task.id, skill, memory, sample_id)
+        if key not in self._seen:
+            self._seen.add(key)
+            self.billed.append(f"attempt:{self.evidence_phase}")
+        return super().attempt(task, skill, memory, sample_id)
+
+    def reflect(self, failures, successes, skill, memory, **kwargs):
+        if failures:
+            self.billed.append("reflect")
+        return super().reflect(failures, successes, skill, memory, **kwargs)
+
+    def tokens_used(self) -> int:
+        return self.COST * len(self.billed)
+
+
+def _budgeted_night(tmp_path, name, limit, **cfg_extra):
+    tasks = assign_splits(researcher_persona(), val_fraction=0.34, seed=42)
+    cfg = _cfg(tmp_path / name, state_dir=str(tmp_path / name / "state"), **cfg_extra)
+    cfg.data["max_tokens_per_night"] = limit
+    backend = _Metered()
+    outcome = run_sleep_cycle(cfg, seed_tasks=tasks, backend=backend)
+    notes = [n for n in outcome.report.notes if "max_tokens_per_night" in n]
+    return backend, outcome, notes, tasks
+
+
+def test_under_a_binding_budget_the_check_can_cost_a_later_step_it_did_not_block(tmp_path) -> None:
+    # The budget is one token more than the first replays, the skill's reflect
+    # call and its validation replay cost. With the key off the memory step
+    # therefore starts. The check's training replay is part of the skill step,
+    # so with the key on the night is over budget when the skill step ends and
+    # the memory step never starts, although the check rejected nothing.
+    for name in ("probe", "off", "on"):
+        (tmp_path / name).mkdir()
+    probe, _outcome, _notes, tasks = _budgeted_night(tmp_path, "probe", None)
+    n_train = sum(1 for t in tasks if t.split == "train")
+    n_val = sum(1 for t in tasks if t.split == "val")
+    limit = _Metered.COST * (n_train + n_val + 1 + n_val) + 1
+    assert probe.tokens_used() > limit      # an unlimited night spends more
+
+    off_backend, off, off_notes, _ = _budgeted_night(tmp_path, "off", limit)
+    on_backend, on, on_notes, _ = _budgeted_night(
+        tmp_path, "on", limit, gate_train_check=True)
+
+    check_replay = [b for b in on_backend.billed if b == "attempt:gate_train_check:skill"]
+    assert len(check_replay) == n_train
+    assert not [b for b in off_backend.billed if "gate_train_check" in b]
+    # The check blocked nothing: the skill candidate is kept on both nights.
+    assert on.report.gate_trials[0]["blocked_by_train_check"] is False
+    assert on.report.gate_trials[0]["accepted"] is True
+    assert off.report.gate_trials[0]["accepted"] is True
+    # With the key off the memory step started; with it on, it did not.
+    assert not any("memory edits" in note for note in off_notes)
+    assert len(on_notes) == 1 and "memory edits" in on_notes[0]
+    assert "attempt:train_post_skill" in off_backend.billed
+    assert "attempt:train_post_skill" not in on_backend.billed
+    assert on_backend.tokens_used() > limit
+    # Conservative in the direction that matters: the night with the check
+    # keeps no change the night without it did not keep.
+    assert len(on.report.edits) <= len(off.report.edits)

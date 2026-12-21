@@ -58,7 +58,16 @@ All notable changes to SkillOpt are documented here. This project adheres to
   accept is also replayed on tonight's real training tasks and is rejected
   when its mean gate score there is lower than the current documents' by more
   than the margin and at least two more of those tasks got worse than got
-  better. The check only rejects; it never accepts what validation rejected.
+  better. A task counts as worse on any strict decrease of its gate score, so
+  one task flipping cannot reject under `gate_metric: hard`; under `soft` and
+  `mixed` a small soft-score change on a second task counts too. The check
+  never accepts what validation rejected. Its replay is part of the edit step,
+  so its tokens count toward `max_tokens_per_night` and, under a budget that
+  binds, can leave a later step unstarted on a night where it rejects nothing;
+  rubric-judged tasks are judged once more each. It is a backstop against
+  large, broad damage: its benefit on candidates written by reflection is
+  unmeasured. The study harness is `experiments/sleep_gate_study/`, outside
+  the installed package.
   It is skipped with the gate off or a non-disjoint validation slice. Both
   arms and every task-level change are kept in the gate records (`train_check`)
   and a `gate`/`train_check` evidence event, and `report.md` shows the two

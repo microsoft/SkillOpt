@@ -25,11 +25,21 @@ Benchmarks: ``searchqa`` (400 training items, exact match) and ``livemath``
 (LiveMathematicianBench, 52 training items from the released train and val
 manifests, multiple-choice label). ``fixture`` is a tiny offline set.
 
+This is a study script, not part of the installed package: it lives outside
+``packages.find`` and is run from a source checkout by path. It reads the
+benchmark data and prompts from the checkout (``--repo``), keeps its fixture
+next to itself, and needs ``--store`` (a SQLite file of your choosing) for
+every command except ``materialize``. A command leaves the process as it found
+it: the replay worker count is set for the duration of the command and then
+restored, and the benchmark evaluators are called from the harness's own
+backend, not installed into ``sys.modules``.
+
 Offline check, no key and no network (this is what the test suite runs):
-    python -m skillopt_sleep.experiments.gate_study faults --offline --arm off
-    python -m skillopt_sleep.experiments.gate_study faults --offline --arm check \
+    S=/tmp/gate_study.sqlite; G=experiments/sleep_gate_study/gate_study.py
+    python $G faults --offline --store $S --arm off
+    python $G faults --offline --store $S --arm check \
         --feature '{"gate_train_check": true}'
-    python -m skillopt_sleep.experiments.gate_study report --offline
+    python $G report --offline --store $S
 
 Live runs spend money on your own key, so they need ``--live`` and print the
 number of model calls they expect before the first one:
@@ -37,31 +47,37 @@ number of model calls they expect before the first one:
     python scripts/materialize_searchqa.py
     export OPENAI_API_KEY=...        # any OpenAI-compatible endpoint
     export OPENAI_BASE_URL=...       # optional
-    python -m skillopt_sleep.experiments.gate_study effects --live
-    python -m skillopt_sleep.experiments.gate_study faults --live --arm off
-    python -m skillopt_sleep.experiments.gate_study faults --live --arm check \
+    python $G effects --live --store $S
+    python $G faults --live --store $S --arm off
+    python $G faults --live --store $S --arm check \
         --feature '{"gate_train_check": true}'
-    python -m skillopt_sleep.experiments.gate_study nights --live --arm base
-    python -m skillopt_sleep.experiments.gate_study report
+    python $G nights --live --store $S --arm base
+    python $G report --store $S
+
+Draws are keyed by model, phase, seed, sample and prompt, so two seeds that
+place the same item on the same night index do not share a draw. (Stores
+written before the seed was part of the key shared those draws across seeds,
+which makes intervals bootstrapped over seeds narrower than they should be.)
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
 import random
 import sqlite3
-import sys
 import threading
 import time
-import types
 from collections import defaultdict
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
-REPO = Path(__file__).resolve().parents[2]
-FIXTURE = REPO / "tests" / "fixtures" / "gate_study" / "items.json"
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+FIXTURE = HERE / "fixtures" / "items.json"
+WORKERS_ENV = "SKILLOPT_SLEEP_WORKERS"
 LIVEMATH_REPO = "LiveMathematicianBench/LiveMathematicianBench"
 
 RULES: Dict[str, List[Tuple[str, str]]] = {
@@ -148,6 +164,37 @@ def fixture_answer(prompt: str) -> str:
     return "<answer>no idea</answer>"
 
 
+def score_answer(judge: dict, response: str) -> Tuple[float, float, str]:
+    """Score a benchmark answer with the in-tree evaluators (exact match, F1)."""
+    from skillopt.envs.livemathematicianbench.evaluator import evaluate as livemath_eval
+    from skillopt.envs.searchqa.evaluator import evaluate as searchqa_eval
+
+    if judge.get("benchmark") == "livemath":
+        r = livemath_eval(response or "", dict(judge["correct_choice"]), list(judge["choices"]))
+    else:
+        r = searchqa_eval(response or "", list(judge.get("answers") or []))
+    return float(r["em"]), float(r["f1"]), f"em={r['em']:.0f} f1={r['f1']:.2f}"
+
+
+@contextlib.contextmanager
+def replay_workers(workers: int) -> Iterator[None]:
+    """Set the engine's replay worker count for one command, then restore it.
+
+    ``consolidate`` and ``replay_batch`` read the count from the environment
+    and take no argument for it through ``dream_consolidate``, so the harness
+    sets the variable while a command runs and puts back whatever was there.
+    """
+    before = os.environ.get(WORKERS_ENV)
+    os.environ[WORKERS_ENV] = str(workers)
+    try:
+        yield
+    finally:
+        if before is None:
+            os.environ.pop(WORKERS_ENV, None)
+        else:
+            os.environ[WORKERS_ENV] = before
+
+
 def chat_backend(model: str, store: Store, *, offline: bool = False):
     from skillopt_sleep.backend import CliBackend
 
@@ -170,6 +217,12 @@ def chat_backend(model: str, store: Store, *, offline: bool = False):
             self.tag = tag
             with self._lock:
                 self._cache.clear()
+
+        def judge(self, task, response):
+            """Benchmark answers are scored here, by the in-tree evaluators."""
+            if task.reference_kind == "answer" and task.judge:
+                return score_answer(task.judge, response)
+            return super().judge(task, response)
 
         def attempt(self, task, skill, memory, sample_id: int = 0):
             self._sample.value = f"s{sample_id}"
@@ -207,25 +260,6 @@ def chat_backend(model: str, store: Store, *, offline: bool = False):
                 raise RuntimeError("provider call failed; rerun to resume from the store")
 
     return ChatBackend()
-
-
-def install_judge() -> None:
-    """The shipped backend scores ``reference_kind == 'answer'`` tasks through
-    this hook; wire it to the in-tree benchmark evaluators."""
-    from skillopt.envs.livemathematicianbench.evaluator import evaluate as livemath_eval
-    from skillopt.envs.searchqa.evaluator import evaluate as searchqa_eval
-
-    module = types.ModuleType("skillopt_sleep.experiments.real_eval")
-
-    def score_answer_judge(judge, response):
-        if judge.get("benchmark") == "livemath":
-            r = livemath_eval(response or "", dict(judge["correct_choice"]), list(judge["choices"]))
-        else:
-            r = searchqa_eval(response or "", list(judge.get("answers") or []))
-        return float(r["em"]), float(r["f1"]), f"em={r['em']:.0f} f1={r['f1']:.2f}"
-
-    module.score_answer_judge = score_answer_judge
-    sys.modules["skillopt_sleep.experiments.real_eval"] = module
 
 
 def materialize_livemath(repo: Path) -> None:
@@ -292,7 +326,7 @@ def benchmark(name: str, repo: Path):
         folder = {"searchqa": "searchqa_split", "livemath": "livemathematicianbench_split"}[name]
         path = repo / "data" / folder
         if not (path / "test" / "items.json").exists():
-            raise SystemExit(f"{path} is missing; run the materialize step in this module's docstring")
+            raise SystemExit(f"{path} is missing; run the materialize step in this script's docstring")
         rows = json.loads((path / split / "items.json").read_text())
         if name == "livemath" and split == "train":   # 35 + 17: the manifest's val is unused here
             rows = rows + json.loads((path / "val" / "items.json").read_text())
@@ -303,10 +337,10 @@ def benchmark(name: str, repo: Path):
     return task, items, skill
 
 
-def held_out_em(backend, tests, skill) -> float:
+def held_out_em(backend, tests, skill, workers: int) -> float:
     from skillopt_sleep.replay import replay_batch
 
-    pairs = replay_batch(backend, tests, skill, "")
+    pairs = replay_batch(backend, tests, skill, "", workers=workers)
     return sum(r.hard for _t, r in pairs) / len(pairs)
 
 
@@ -333,7 +367,7 @@ def run_effects(args, store: Store) -> None:
         edit = EditRecord(target="skill", op="add", content=rule)
         candidates.append((name, apply_edits_detailed(skill, [edit])[0]))
     for name, text in candidates:
-        em = held_out_em(backend, tests, text)
+        em = held_out_em(backend, tests, text, args.workers)
         store.run("INSERT OR REPLACE INTO effects VALUES (?,?,?)", (args.model, name, em))
         print(f"{name:<22} held-out EM {100 * em:5.1f} (n={len(tests)})", flush=True)
 
@@ -359,7 +393,7 @@ def run_faults(args, store: Store) -> None:
                     continue
                 proposal = [EditRecord(target="skill", op="add", content=rule, rationale="injected")]
                 backend.reflect = lambda *a, _p=proposal, **k: list(_p)
-                backend.start(f"inj{night}")
+                backend.start(f"inj{night}:seed{seed}")
                 before = backend.calls
                 result = dream_consolidate(
                     backend, tasks, skill, "", history_tasks=list(archive), recall_k=10,
@@ -397,11 +431,11 @@ def run_nights(args, store: Store) -> None:
         random.Random(seed).shuffle(order)
         skill, archive, rows = initial, [], []
         start("test")
-        rows.append((0, 0, held_out_em(backend, tests, skill), 0))
+        rows.append((0, 0, held_out_em(backend, tests, skill, args.workers), 0))
         for night in range(1, args.nights + 1):
             tasks = [task(i) for i in order[(night - 1) * 10: night * 10]]
             assign_splits(tasks, val_fraction=0.34, seed=seed)
-            start(f"n{night}")
+            start(f"n{night}:seed{seed}")
             before = target.calls
             result = dream_consolidate(
                 backend, tasks, skill, "", history_tasks=list(archive), recall_k=10,
@@ -413,7 +447,8 @@ def run_nights(args, store: Store) -> None:
                 skill = result.new_skill
             archive.extend(tasks)
             start("test")
-            rows.append((night, int(result.accepted), held_out_em(backend, tests, skill), spent))
+            rows.append((night, int(result.accepted),
+                         held_out_em(backend, tests, skill, args.workers), spent))
         for night, accepted, em, calls in rows:
             store.run("INSERT OR REPLACE INTO curves VALUES (?,?,?,?,?,?,?)",
                       (args.arm, args.model, seed, night, accepted, em, calls))
@@ -512,7 +547,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--nights", type=int, default=5)
     ap.add_argument("--test-n", type=int, default=400)
     ap.add_argument("--workers", type=int, default=16)
-    ap.add_argument("--store", default="sleep_gate_study.sqlite")
+    ap.add_argument("--store", default=None,
+                    help="SQLite file for responses and results (required except for `materialize`)")
     ap.add_argument("--live", action="store_true", help="allow paid model calls on your own key")
     ap.add_argument("--offline", action="store_true",
                     help="use the committed fixture and a deterministic stand-in model")
@@ -521,26 +557,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.offline:
         args.benchmark, args.model, args.optimizer = "fixture", "fixture-model", "fixture-model"
         args.seeds, args.nights = min(args.seeds, 8), min(args.nights, 2)
-    os.environ["SKILLOPT_SLEEP_WORKERS"] = str(args.workers)
     if args.command == "materialize":
         if args.benchmark != "livemath":
             raise SystemExit("searchqa: run scripts/materialize_searchqa.py")
         materialize_livemath(Path(args.repo).resolve())
         return 0
+    if not args.store:
+        raise SystemExit("--store is required: name the SQLite file this study reads and writes")
     store = Store(args.store)
     if args.command == "report":
         report(args, store)
         return 0
     if not (args.live or args.offline):
         raise SystemExit("this command calls a model: pass --live (your key, your cost) or --offline")
-    install_judge()
     if args.live:
         _t, items, _s = benchmark(args.benchmark, Path(args.repo).resolve())
         n = expected_calls(args, len(RULES[args.benchmark]), len(items("test")[: args.test_n]))
         print(f"live run: up to about {n} model calls on {args.model} "
               f"(fewer when the store already holds them)", flush=True)
     runner: Callable = {"effects": run_effects, "faults": run_faults, "nights": run_nights}[args.command]
-    runner(args, store)
+    with replay_workers(args.workers):
+        runner(args, store)
     return 0
 
 

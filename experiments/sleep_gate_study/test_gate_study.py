@@ -2,11 +2,18 @@
 stand-in model, and the arithmetic the report prints."""
 from __future__ import annotations
 
+import importlib.util
 import json
+import os
+import sys
+from pathlib import Path
 
 import pytest
 
-from skillopt_sleep.experiments import gate_study
+HERE = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location("sleep_gate_study_harness", HERE / "gate_study.py")
+gate_study = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gate_study)
 
 
 def _run(path, *argv):
@@ -48,6 +55,64 @@ def test_train_check_removes_those_accepts_and_keeps_the_helpful_ones(study):
 def test_the_check_costs_one_training_replay_per_passing_candidate(study):
     assert study["calls_per_decision"] == EXPECTED["calls_per_decision"]
     assert study["calls_per_decision"]["check"] > study["calls_per_decision"]["off"]
+
+
+def test_the_harness_is_not_in_the_installed_package():
+    import skillopt_sleep
+
+    package = Path(skillopt_sleep.__file__).resolve().parent
+    assert not (package / "experiments" / "gate_study.py").exists()
+    assert package not in HERE.parents
+    assert gate_study.FIXTURE.parent.parent == HERE
+    assert gate_study.FIXTURE.is_file()
+
+
+def test_a_command_leaves_the_process_as_it_found_it(tmp_path, monkeypatch):
+    monkeypatch.delenv(gate_study.WORKERS_ENV, raising=False)
+    modules_before = set(sys.modules)
+
+    _run(tmp_path, "faults", "--arm", "off", "--seeds", "1", "--nights", "1")
+
+    assert gate_study.WORKERS_ENV not in os.environ
+    assert "skillopt_sleep.experiments.real_eval" not in sys.modules
+    assert not {m for m in set(sys.modules) - modules_before if m.endswith("real_eval")}
+
+    monkeypatch.setenv(gate_study.WORKERS_ENV, "3")
+    _run(tmp_path, "faults", "--arm", "off", "--seeds", "1", "--nights", "1")
+    assert os.environ[gate_study.WORKERS_ENV] == "3"
+
+
+def test_the_worker_count_is_restored_when_a_command_fails(monkeypatch):
+    monkeypatch.setenv(gate_study.WORKERS_ENV, "2")
+    with pytest.raises(RuntimeError):
+        with gate_study.replay_workers(16):
+            assert os.environ[gate_study.WORKERS_ENV] == "16"
+            raise RuntimeError("boom")
+    assert os.environ[gate_study.WORKERS_ENV] == "2"
+
+
+def test_a_store_is_required_and_nothing_is_written_to_the_working_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for command in ("report", "faults", "effects", "nights"):
+        with pytest.raises(SystemExit, match="--store is required"):
+            gate_study.main([command, "--offline"])
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_two_seeds_do_not_share_a_draw_for_the_same_item_and_night(tmp_path):
+    """The response key carries the seed. Every seed draws night 1 from the same
+    20 fixture items, so two seeds put some of the same items on it; a key
+    without the seed would serve the second seed from the first seed's draws."""
+    def calls(path, *seeds):
+        for seed in seeds:
+            gate_study.main(["faults", "--offline", "--store", str(path), "--arm", "off",
+                             "--seeds", "1", "--nights", "1", "--first-seed", str(seed)])
+        return gate_study.Store(str(path)).run("SELECT COUNT(*) FROM calls")[0][0]
+
+    alone_101 = calls(tmp_path / "a.sqlite", 101)
+    alone_102 = calls(tmp_path / "b.sqlite", 102)
+    assert calls(tmp_path / "a.sqlite", 101) == alone_101          # a rerun resumes
+    assert calls(tmp_path / "both.sqlite", 101, 102) == alone_101 + alone_102
 
 
 def test_a_model_command_needs_live_or_offline(tmp_path):

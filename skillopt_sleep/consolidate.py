@@ -37,8 +37,10 @@ _HAVE_REPO_GATE = True
 BUDGET_EXHAUSTED = "budget_exhausted"
 
 # The training-side check rejects only when at least this many more training
-# tasks got worse than got better. One task flipping, in either direction, can
-# therefore never decide a night on its own.
+# tasks got worse than got better. A task counts as worse on any strict
+# decrease of its gate score, so under ``gate_metric: hard`` one task flipping
+# can never decide a night on its own. Under ``soft`` and ``mixed`` a small
+# soft-score change on a second task counts as well.
 TRAIN_CHECK_MIN_NET_REGRESSED = 2
 
 
@@ -322,7 +324,10 @@ def _training_check(
     It is baseline-relative and aggregate, and it takes two things to reject:
     the candidate's mean gate score on these tasks is lower than the current
     documents' by more than ``margin``, and at least
-    ``TRAIN_CHECK_MIN_NET_REGRESSED`` more tasks got worse than got better.
+    ``TRAIN_CHECK_MIN_NET_REGRESSED`` more tasks got worse than got better. A
+    task is worse (or better) on any strict change of its gate score, with no
+    per-task tolerance: under ``hard`` that is a flip, under ``soft`` and
+    ``mixed`` it can be a small change in the soft score.
     Both arms and every task-level change are returned so the decision can be
     audited. A task with a missing or malformed score counts as regressed, and
     a non-finite aggregate rejects.
@@ -395,7 +400,10 @@ def consolidate(
     Each candidate is compared with the documents it would replace, so a
     memory candidate is compared with the skill accepted earlier that night.
     It is skipped when the gate is off and when the validation slice is not
-    disjoint from training.
+    disjoint from training. Its replay is part of the edit step that proposed
+    the candidate, so its tokens count toward a night's token budget and can
+    leave less for the steps that follow; rubric-judged tasks are also judged
+    once more each.
 
     ``budget_exhausted`` is checked before the epoch starts, before each
     evolve target and before the final validation replay. Once it returns
@@ -840,7 +848,10 @@ def consolidate(
         train_pairs2 = replay_batch(backend, train_tasks, cand_skill, cand_memory)
         if check_tasks:
             # The memory candidate is compared with this replay of the current
-            # documents, not with the draw that passed the skill's own check.
+            # documents. A backend with an attempt cache (CliBackend) serves
+            # it from the draws the skill's own check just made, so the two
+            # are the same numbers there; a backend without one draws again,
+            # and that fresh draw is the baseline.
             current_train_pairs = [
                 (t, r) for (t, r) in train_pairs2 if t.origin != "dream"
             ]

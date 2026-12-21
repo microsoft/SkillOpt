@@ -92,8 +92,13 @@ is also replayed on tonight's real training tasks (recalled tasks included,
 dream variants not). It is rejected when two things hold: its mean score there,
 under the configured `gate_metric`, is lower than the current documents' by
 more than `gate_train_margin` (default `0.1`, a number between 0 and 1), and at
-least two more of those tasks got worse than got better, so one task flipping
-can never decide a night.
+least two more of those tasks got worse than got better. A task counts as worse
+or better on any strict change of its score under `gate_metric`, with no
+per-task tolerance. Under `hard` that is a flip, so one task flipping can never
+decide a night. Under `soft` and the default `mixed` a small soft-score change
+on a second task counts too: one flip plus a 0.01 soft dip elsewhere is two
+worse and none better, and the same flip plus a 0.01 soft gain elsewhere is one
+worse and one better.
 
 These tasks are not held out, since reflection drew on tonight's failures, so
 scoring higher on them proves nothing and the check never accepts anything the
@@ -101,14 +106,35 @@ validation gate rejected. Scoring clearly lower on them, in particular breaking
 tasks the current documents already handle, is not explained by overfitting,
 which is why the comparison is used only to reject. Each candidate is compared
 with the documents it would replace: a skill candidate with the night's
-training replay, a memory candidate with the replay that follows an accepted
-skill. The margin therefore applies per candidate, not per night. The added
-cost is one replay of the training tasks for each candidate that passes
-validation.
+training replay, a memory candidate with the training replay that follows the
+skill step. On a backend with an attempt cache (the CLI backends) that replay
+is served from the draws the skill's own check just made, so the memory
+candidate's baseline is those same numbers; a backend without a cache draws
+again. The margin applies per candidate, not per night.
+
+The check costs one replay of the training tasks for each candidate that
+passes validation. Tasks judged by a rubric are judged once more each in that
+replay, and with separate target and optimizer backends that judging is an
+optimizer call. The replay belongs to the edit step that proposed the
+candidate, so its tokens count toward `max_tokens_per_night`. Under a budget
+that binds, turning the check on can therefore leave a later step unstarted
+even on a night where it rejects nothing: the memory edit, a later fan-out
+group, the final validation replay or the held-out test replay. Each of those
+is the budget's ordinary conservative skip (the night keeps fewer changes or
+reports fewer scores, never more), and the budget note names what was skipped.
+
+Treat the check as a cheap backstop against large, broad damage, not as a
+second validation set. In the fault-injection study it was measured on rules
+proposed in place of reflection; such rules are independent of the training
+tasks, which makes those tasks an unbiased sample several times the size of
+the validation slice, the most favourable case for the check. On candidates
+written by reflection its benefit is unmeasured, and it was not compared with
+a larger `val_fraction` or with `gate_no_regression`.
 
 A task with a missing or malformed score counts as worse, and a non-finite
 mean rejects the candidate. The check is skipped when `gate_mode` is `off` and
-when the validation slice is not disjoint from training. The gate records
+when the validation slice is not disjoint from training; on such a night the
+report header says `skipped` instead of `enabled`. The gate records
 (`train_check`, in `report.json`, `diagnostics.json`, and the CLI's `--json`
 output) and the evidence log (`gate` / `train_check`) keep both arms and every
 task-level change; `report.md` shows the two means and the counts. These
@@ -117,9 +143,12 @@ a boolean and, when it is `true`, an invalid margin raises before consolidation
 makes any model call.
 
 To measure the gate with and without this key on a public benchmark, run
-`python -m skillopt_sleep.experiments.gate_study` (fault injection of fixed rules
-and the multi-night recipe, both through `dream_consolidate`). `--offline` runs it
-on a committed fixture with no key and no network; live runs need `--live`.
+`python experiments/sleep_gate_study/gate_study.py` from a source checkout
+(fault injection of fixed rules and the multi-night recipe, both through
+`dream_consolidate`). It is a study script, not part of the installed package.
+Every command but `materialize` needs `--store`, the SQLite file it reads and
+writes. `--offline` runs it on a committed fixture with no key and no network;
+live runs need `--live`.
 
 Rule-based heading checks are intentionally additive. `section_present` keeps
 its legacy strict behavior for existing task sets: an ATX heading cannot append
