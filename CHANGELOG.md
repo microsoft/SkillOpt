@@ -154,6 +154,10 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- The trainer reuses the final skill's selection score instead of measuring it a
+  second time, so a lucky rerun can no longer replace the best skill. A better
+  final skill is now also kept when `evaluation.eval_test` is off, and a resumed
+  run keeps its slow-update scores.
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.

@@ -1843,6 +1843,14 @@ class ReflACTTrainer:
                     )
                     with open(slow_done_path) as f:
                         slow_saved = json.load(f)
+                    if (
+                        slow_saved.get("candidate_hash")
+                        and slow_saved.get("selection_hard") is not None
+                    ):
+                        sel_cache[slow_saved["candidate_hash"]] = (
+                            slow_saved["selection_hard"],
+                            slow_saved["selection_soft"],
+                        )
                     comparison_path = os.path.join(slow_dir, "comparison_pairs.json")
                     if os.path.exists(comparison_path):
                         try:
@@ -2344,73 +2352,66 @@ class ReflACTTrainer:
         final_selection_hard = None
         final_selection_soft = None
 
+        # ── Final skill validation (valid_seen) + best promotion ─────────
+        # A force-injected slow update never competes for best during training,
+        # so compare the final skill with best here. Reuse its measured score:
+        # a second noisy rollout would give the same skill another chance to win.
+        # Only an unmeasured skill needs a rollout, and only when eval_test is on.
+        try:
+            final_hash = skill_hash(current_skill)
+            final_is_best = final_hash == skill_hash(best_skill)
+            if final_is_best:
+                # best_score is the gate score, so it is only a fallback here.
+                final_scores = sel_cache.get(final_hash, (best_score, None))
+            else:
+                final_scores = sel_cache.get(final_hash)
+            if final_scores is None and cfg["eval_test"]:
+                fval_env, _ = _build_eval_env(
+                    split="valid_seen",
+                    env_num=cfg["sel_env_num"],
+                    seed=seed,
+                )
+                fval_dir = os.path.join(out_root, "final_selection_eval")
+                final_scores = compute_score(
+                    adapter.rollout(fval_env, current_skill, fval_dir)
+                )
+                sel_cache[final_hash] = final_scores
+            if final_scores is not None:
+                final_selection_hard, final_selection_soft = final_scores
+                print(
+                    f"\n  [final skill val] "
+                    f"final_selection_hard={final_selection_hard:.4f} "
+                    f"(best={best_score:.4f})"
+                )
+            if final_scores is not None and not final_is_best:
+                final_gate_score = select_gate_score(
+                    final_selection_hard, final_selection_soft,
+                    gate_metric, gate_mixed_weight,
+                    skill_content=current_skill,
+                    use_semantic_density=use_semantic_density,
+                    semantic_density_weight=semantic_density_weight,
+                    leading_words=leading_words,
+                )
+                if final_gate_score > best_score:
+                    print(
+                        f"  [promote] final {final_gate_score:.4f} > "
+                        f"best {best_score:.4f} → final becomes new best "
+                        f"(step {global_step}, origin {current_origin})"
+                    )
+                    best_skill = current_skill
+                    best_score = final_gate_score
+                    best_step = global_step
+                    best_origin = current_origin
+                    with open(os.path.join(out_root, "best_skill.md"), "w") as f:
+                        f.write(best_skill)
+                    _persist_runtime_state(global_step)
+        except Exception as _e:  # noqa: BLE001
+            final_selection_hard = None
+            final_selection_soft = None
+            print(f"\n  [final skill val FAILED: {_e!r}]")
+
         if cfg["eval_test"]:
             task_types = adapter.get_task_types()
-
-            # ── Final skill validation (valid_seen) + best promotion ─────
-            # The final (last) skill may carry an epoch-end slow_update that
-            # was force-injected WITHOUT a val pass (use_gate=false or
-            # slow_update_gate_with_selection=false), so it never competed for
-            # best. Run one real val on the final skill; if its gate score
-            # beats the incumbent best, PROMOTE it to best so that best is the
-            # true val-argmax over all skills (including the final slow_update).
-            # When final == best, reuse the existing val score (no rollout).
-            try:
-                if skill_hash(current_skill) == skill_hash(best_skill):
-                    # Reuse the cached (hard, soft) selection scores; best_score is
-                    # the gate-metric score. Fall back to it only when uncached.
-                    final_selection_hard, final_selection_soft = sel_cache.get(
-                        skill_hash(best_skill), (best_score, None),
-                    )
-                    print(
-                        "\n  [final skill == best skill] "
-                        f"final_selection_hard={final_selection_hard:.4f} (reused)"
-                    )
-                else:
-                    fval_env, fval_n = _build_eval_env(
-                        split="valid_seen",
-                        env_num=cfg["sel_env_num"],
-                        seed=seed,
-                    )
-                    fval_dir = os.path.join(out_root, "final_selection_eval")
-                    fval_results = adapter.rollout(fval_env, current_skill, fval_dir)
-                    final_selection_hard, final_selection_soft = compute_score(fval_results)
-                    sel_cache[skill_hash(current_skill)] = (final_selection_hard, final_selection_soft)
-                    final_gate_score = select_gate_score(
-                        final_selection_hard, final_selection_soft,
-                        gate_metric, gate_mixed_weight,
-                        skill_content=current_skill,
-                        use_semantic_density=use_semantic_density,
-                        semantic_density_weight=semantic_density_weight,
-                        leading_words=leading_words,
-                    )
-                    print(
-                        f"\n  [final skill val] items={fval_n} "
-                        f"final_selection_hard={final_selection_hard:.4f} "
-                        f"gate={final_gate_score:.4f} "
-                        f"(best={best_score:.4f})"
-                    )
-                    if final_gate_score > best_score:
-                        # Promote: the final (slow-updated) skill is val-better
-                        # than the incumbent best. Make it the new best so the
-                        # subsequent BEST-skill test rollout evaluates it and
-                        # best/final test scores coincide.
-                        print(
-                            f"  [promote] final {final_gate_score:.4f} > "
-                            f"best {best_score:.4f} → final becomes new best "
-                            f"(step {global_step}, origin {current_origin})"
-                        )
-                        best_skill = current_skill
-                        best_score = final_gate_score
-                        best_step = global_step
-                        best_origin = current_origin
-                        with open(os.path.join(out_root, "best_skill.md"), "w") as f:
-                            f.write(best_skill)
-                        _persist_runtime_state(global_step)
-            except Exception as _e:  # noqa: BLE001
-                final_selection_hard = None
-                final_selection_soft = None
-                print(f"\n  [final skill val FAILED: {_e!r}]")
 
             # Baseline: S_0 on test set (valid_unseen)
             print(f"\n{'='*60}")
