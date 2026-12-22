@@ -22,6 +22,7 @@ from collections import Counter
 from dataclasses import replace
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
+from skillopt_sleep import cjk
 from skillopt_sleep.backend import CursorBackendError
 from skillopt_sleep.types import SessionDigest, TaskRecord
 
@@ -89,7 +90,7 @@ _TARGET_STOPWORDS = {
 }
 
 
-def _target_tokens(text: str) -> List[str]:
+def _legacy_target_tokens(text: str) -> List[str]:
     tokens: List[str] = []
     for raw in re.findall(r"[\w][\w.-]*", (text or "").lower(), flags=re.UNICODE):
         parts = [raw] + re.split(r"[\W_]+", raw, flags=re.UNICODE)
@@ -97,6 +98,22 @@ def _target_tokens(text: str) -> List[str]:
             if len(part) < 3 or part.isdigit() or part in _TARGET_STOPWORDS:
                 continue
             tokens.append(part)
+    return tokens
+
+
+def _target_tokens(text: str) -> List[str]:
+    if not cjk.has_cjk(text):
+        return _legacy_target_tokens(cjk.strip_forbidden(text))
+    cleaned = cjk.strip_forbidden(text)
+    cleaned = cjk.strip_forbidden(cjk.normalize(cleaned))
+    non_cjk = "".join(
+        " " if cjk.is_cjk_char(ch) else ch for ch in cleaned
+    )
+    tokens = _legacy_target_tokens(non_cjk)
+    tokens.extend(
+        tok for tok in cjk.tokenize_list(text)
+        if any(cjk.is_cjk_char(ch) for ch in tok)
+    )
     return tokens
 
 
