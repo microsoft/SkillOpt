@@ -244,3 +244,24 @@ def compat_message_from_responses_output(output: list[Any]) -> CompatAssistantMe
             if part_type in {"output_text", "text"}:
                 text_parts.append(getattr(part, "text", "") or "")
     return CompatAssistantMessage(content="".join(text_parts), tool_calls=tool_calls)
+
+
+class HTTPStatusError(RuntimeError):
+    """A RuntimeError that carries the HTTP status code of a failed request."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def is_retryable_error(exc: BaseException) -> bool:
+    """Return True when a failed model call may succeed if it is tried again.
+
+    An HTTP status of 408, 429 or 5xx is retryable. Any other 4xx, such as 400
+    or 401, is permanent, because the same request will fail again. An error
+    without a status, such as a connection failure or a timeout, is retryable.
+    """
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int) and not isinstance(status, bool):
+        return status in {408, 429} or status >= 500
+    return True
