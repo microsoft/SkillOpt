@@ -36,6 +36,7 @@ from skillopt.model.common import (
     TokenTracker,
     compat_message_from_chat_message,
     default_model_for_backend,
+    is_retryable_error,
     usage_from_openai_usage,
 )
 
@@ -216,6 +217,8 @@ def _chat_messages_impl(
             return text, usage_info
         except Exception as e:  # noqa: BLE001
             last_err = e
+            if not is_retryable_error(e):
+                raise
             time.sleep(min(2 ** attempt, 30))
     raise RuntimeError(
         f"OpenAI-compatible chat call failed after {retries} retries: {last_err}"
