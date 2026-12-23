@@ -79,10 +79,10 @@ class DocVQADataLoader(SplitDataLoader):
         csv_files = sorted(path.glob("*.csv"))
         # A ratio split always writes items.json, even when the source was CSV.
         items_path = path / "items.json"
-        if items_path.is_file() and (self.split_mode == "ratio" or not csv_files):
+        if self.split_mode == "ratio" and items_path.is_file():
             rows = self.load_raw_items(str(items_path))
         elif csv_files:
             rows = self.load_raw_items(str(csv_files[0]))
         else:
-            raise FileNotFoundError(f"No .csv file or items.json found in {split_path}")
+            rows = super().load_split_items(split_path)
         return [_normalize_row(row) for row in rows]

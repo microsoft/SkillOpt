@@ -110,11 +110,12 @@ def test_ratio_split_reloads_docvqa_answers(tmp_path, suffix):
 
 def test_split_dir_keeps_csv_precedence_and_can_reload_generated_items(tmp_path):
     loader = DocVQADataLoader(split_mode="split_dir")
-    with pytest.raises(FileNotFoundError, match="items.json"):
+    with pytest.raises(FileNotFoundError, match="json"):
         loader.load_split_items(str(tmp_path))
 
-    (tmp_path / "items.json").write_text('[{"answers": [0, "zero"]}]', encoding="utf-8")
+    (tmp_path / "val.json").write_text('[{"answers": [0, "zero"]}]', encoding="utf-8")
     assert loader.load_split_items(str(tmp_path))[0]["answers"] == ["0", "zero"]
     (tmp_path / "val.csv").write_text("answer\nParis\n", encoding="utf-8")
     assert loader.load_split_items(str(tmp_path))[0]["answer"] == "Paris"
-    assert DocVQADataLoader(split_mode="ratio").load_split_items(str(tmp_path))[0]["answer"] == "0"
+    (tmp_path / "items.json").write_text('[{"answer": "generated"}]', encoding="utf-8")
+    assert DocVQADataLoader(split_mode="ratio").load_split_items(str(tmp_path))[0]["answer"] == "generated"
