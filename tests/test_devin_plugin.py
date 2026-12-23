@@ -541,6 +541,75 @@ class TestDevinHarvest(unittest.TestCase):
             session = _find_session_jsonl(out)
             user_turn = next(r for r in session if r["type"] == "user")
             self.assertIn("taskKey", user_turn)
+            # both agent messages are kept, so the result is the last record
+            self.assertEqual([r["type"] for r in session], ["user", "assistant", "assistant"])
+            self.assertTrue(session[-1]["message"]["content"].startswith("Applied the fix"))
+
+    def _harvest_steps(self, steps):
+        with tempfile.TemporaryDirectory() as tdir, tempfile.TemporaryDirectory() as out:
+            with open(os.path.join(tdir, "s.json"), "w", encoding="utf-8") as f:
+                json.dump({"schema_version": "ATIF-v1.7", "session_id": "s", "steps": steps}, f)
+            self.assertEqual(hw.harvest_devin_transcripts(tdir, out, ["/tmp/proj"]), 1)
+            return [(r["type"], r["message"]["content"]) for r in _find_session_jsonl(out)]
+
+    def test_replies_stay_with_the_prompt_they_answer(self):
+        records = self._harvest_steps([
+            {"source": "user", "message": "Fix the NPE in OrderService"},
+            {"source": "agent", "message": "Looking at OrderService first."},
+            {"source": "agent", "message": "Fixed it; mvn test -> BUILD SUCCESS."},
+            {"source": "user", "message": "Now add a regression test"},
+            {"source": "agent", "message": "Added OrderServiceTest; 143 passed."},
+        ])
+        self.assertEqual(records, [
+            ("user", "Fix the NPE in OrderService"),
+            ("assistant", "Looking at OrderService first."),
+            ("assistant", "Fixed it; mvn test -> BUILD SUCCESS."),
+            ("user", "Now add a regression test"),
+            ("assistant", "Added OrderServiceTest; 143 passed."),
+        ])
+
+    def test_prompt_without_a_reply_gets_an_empty_record(self):
+        records = self._harvest_steps([
+            {"source": "user", "message": "Fix the NPE in OrderService"},
+            {"source": "user", "message": "It is in persist()"},
+            {"source": "agent", "message": "Fixed persist()."},
+        ])
+        self.assertEqual(records, [
+            ("user", "Fix the NPE in OrderService"),
+            ("assistant", ""),
+            ("user", "It is in persist()"),
+            ("assistant", "Fixed persist()."),
+        ])
+
+    def test_unanswered_last_prompt_keeps_the_earlier_answer_final(self):
+        with tempfile.TemporaryDirectory() as tdir, tempfile.TemporaryDirectory() as out:
+            with open(os.path.join(tdir, "s.json"), "w", encoding="utf-8") as f:
+                json.dump({"schema_version": "ATIF-v1.7", "session_id": "s", "steps": [
+                    {"source": "user", "message": "Fix the NPE in OrderService", "timestamp": "2026-06-20T10:00:00Z"},
+                    {"source": "agent", "message": "Looking at OrderService first."},
+                    {"source": "agent", "message": "Fixed it; mvn test -> BUILD SUCCESS."},
+                    {"source": "user", "message": "Thanks, also check the docs"},
+                ]}, f)
+            hw.harvest_devin_transcripts(tdir, out, ["/tmp/proj"])
+            session = _find_session_jsonl(out)
+            finals = [r["message"]["content"] for r in session if r["type"] == "assistant" and r["message"]["content"]]
+            self.assertEqual(finals[-1], "Fixed it; mvn test -> BUILD SUCCESS.")
+            # the replies share the 5 s after their prompt, so the session
+            # still ends 5 s after its last prompt, as with one reply per turn
+            self.assertEqual(session[0]["timestamp"], "2026-06-20T10:00:00.000Z")
+            self.assertEqual(session[-1]["timestamp"], "2026-06-20T10:00:12.000Z")
+
+    def test_agent_message_before_the_first_prompt_is_kept(self):
+        records = self._harvest_steps([
+            {"source": "agent", "message": "Ready."},
+            {"source": "user", "message": "Fix the NPE in OrderService"},
+            {"source": "agent", "message": "Fixed persist()."},
+        ])
+        self.assertEqual(records, [
+            ("user", "Fix the NPE in OrderService"),
+            ("assistant", "Ready."),
+            ("assistant", "Fixed persist()."),
+        ])
 
 
 if __name__ == "__main__":

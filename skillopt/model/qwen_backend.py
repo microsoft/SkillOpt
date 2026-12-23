@@ -16,8 +16,10 @@ from skillopt.model.common import (
     CompatAssistantMessage,
     CompatToolCall,
     CompatToolFunction,
+    HTTPStatusError,
     TokenTracker,
     default_model_for_backend,
+    is_retryable_error,
 )
 
 
@@ -255,7 +257,7 @@ def _post_chat_completion(
             raw = resp.read().decode("utf-8")
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Qwen chat API returned HTTP {e.code}: {body}") from e
+        raise HTTPStatusError(f"Qwen chat API returned HTTP {e.code}: {body}", e.code) from e
     except urllib.error.URLError as e:
         raise RuntimeError(f"Qwen chat API request failed: {e}") from e
     try:
@@ -339,6 +341,8 @@ def _chat_messages_impl(
             return text, usage_info
         except Exception as e:  # noqa: BLE001
             last_err = e
+            if not is_retryable_error(e):
+                raise
             time.sleep(min(2**attempt, 30))
     raise RuntimeError(f"Qwen chat call failed after {retries} retries: {last_err}")
 
