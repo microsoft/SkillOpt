@@ -38,7 +38,7 @@ import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple, Union
 from urllib.parse import unquote, urlparse
 
 # ── cross-platform path resolution (Linux + Windows + macOS) ──────────────────
@@ -161,17 +161,20 @@ def _iso(epoch_ms: Optional[float] = None) -> str:
 
 def _write_session(
     out_dir: str, project: str, session_id: str,
-    user_prompts: List[str], assistant_replies: List[str],
+    user_prompts: List[str], assistant_replies: List[Union[str, List[str]]],
     timestamp_base_ms: float,
     task_key: Optional[str] = None,
 ) -> None:
+    """Write a Claude-format transcript. A reply may be a list of messages,
+    each written as its own assistant record after that prompt. They share the
+    5 s after the prompt, so the session's times are the same as with one reply."""
     slug = _slug(project)
     session_dir = os.path.join(out_dir, "projects", slug)
     os.makedirs(session_dir, exist_ok=True)
     out_path = os.path.join(session_dir, f"{session_id}.jsonl")
     ts = timestamp_base_ms
     with open(out_path, "w", encoding="utf-8") as f:
-        for user_text, asst_text in zip(user_prompts, assistant_replies):
+        for user_text, replies in zip(user_prompts, assistant_replies):
             user_rec = {
                 "type": "user",
                 "message": {"role": "user", "content": user_text},
@@ -188,13 +191,15 @@ def _write_session(
             # isn't misclassified as a <3s headless replay and dropped by the
             # engine's harvest filter (skillopt_sleep Issue #62).
             ts += 5000
-            f.write(json.dumps({
-                "type": "assistant",
-                "message": {"role": "assistant", "content": asst_text},
-                "timestamp": _iso(ts),
-                "sessionId": session_id,
-                "version": "1.0",
-            }, ensure_ascii=False) + "\n")
+            texts = [replies] if isinstance(replies, str) else replies
+            for i, asst_text in enumerate(texts):
+                f.write(json.dumps({
+                    "type": "assistant",
+                    "message": {"role": "assistant", "content": asst_text},
+                    "timestamp": _iso(ts - 5000 * (len(texts) - 1 - i) / len(texts)),
+                    "sessionId": session_id,
+                    "version": "1.0",
+                }, ensure_ascii=False) + "\n")
             ts += 2000
 
 
@@ -353,6 +358,9 @@ def harvest_devin_transcripts(
         steps = data.get("steps") or []
         user_prompts: List[str] = []
         agent_replies: List[str] = []
+        # (prompt, agent messages that came after it, before the next prompt)
+        turns: List[Tuple[str, List[str]]] = []
+        leading: List[str] = []  # agent messages before the first prompt go with it
         project = ""
         ts_base: Optional[float] = None
         for step in steps:
@@ -362,10 +370,12 @@ def harvest_devin_transcripts(
                 continue
             if src == "user":
                 user_prompts.append(msg)
+                turns.append((msg, [] if turns else leading))
                 if not project:
                     project = _infer_project(msg, workspaces)
             elif src == "agent":
                 agent_replies.append(msg)
+                (turns[-1][1] if turns else leading).append(msg)
             if ts_base is None:
                 raw_ts = step.get("timestamp", "")
                 if raw_ts:
@@ -385,16 +395,13 @@ def harvest_devin_transcripts(
         # Identity + outcome: what makes this trajectory replayable & gradeable.
         task_key = _normalize_task_key(user_prompts[0], project)
         outcome = _detect_outcome(agent_replies) or _judge_rubric_fallback(user_prompts[0])
-        # Pair turns; pad shorter list
-        n = max(len(user_prompts), len(agent_replies))
-        user_prompts += [""] * (n - len(user_prompts))
-        agent_replies += [""] * (n - len(agent_replies))
         sid = f"devin_{session_id}"
         _write_session(
             out_dir, project, sid,
-            user_prompts=[p for p in user_prompts if p],
-            assistant_replies=[r if r else "[no reply recorded]" for r, p in
-                               zip(agent_replies, user_prompts) if p],
+            user_prompts=[prompt for prompt, _ in turns],
+            # an empty record keeps a lone prompt out of the <3s replay filter
+            # without giving the miner a placeholder as the agent's answer
+            assistant_replies=[replies or "" for _, replies in turns],
             timestamp_base_ms=ts_base,
             task_key=task_key,
         )
