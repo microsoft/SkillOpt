@@ -12,7 +12,14 @@ import time
 from typing import Any
 from urllib.parse import unquote, urlparse
 
-from skillopt.model.common import CompatAssistantMessage, CompatToolCall, CompatToolFunction, default_model_for_backend, tracker
+from skillopt.model.common import (
+    CompatAssistantMessage,
+    CompatToolCall,
+    CompatToolFunction,
+    default_model_for_backend,
+    tracker,
+    usage_from_claude_usage,
+)
 
 CLAUDE_BIN = os.environ.get("CLAUDE_CLI_BIN", "claude")
 CLAUDE_PERMISSION_MODE = os.environ.get("CLAUDE_PERMISSION_MODE", "dontAsk")
@@ -174,14 +181,7 @@ def _append_attachment_instructions(prompt: str, copied_attachments: list[dict[s
 
 
 def _usage_from_result(result_event: dict[str, Any] | None) -> dict[str, int]:
-    usage = (result_event or {}).get("usage", {}) or {}
-    input_tokens = int(usage.get("input_tokens", 0) or 0)
-    output_tokens = int(usage.get("output_tokens", 0) or 0)
-    return {
-        "prompt_tokens": input_tokens,
-        "completion_tokens": output_tokens,
-        "total_tokens": input_tokens + output_tokens,
-    }
+    return usage_from_claude_usage((result_event or {}).get("usage"))
 
 
 def _extract_result(event_stream: list[dict[str, Any]]) -> tuple[str, dict[str, Any] | None]:

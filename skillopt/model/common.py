@@ -189,6 +189,29 @@ def usage_from_openai_usage(usage: Any) -> dict[str, int]:
     }
 
 
+def usage_from_claude_usage(usage: Any) -> dict[str, int]:
+    """Claude's ``input_tokens`` leave out the prompt tokens written to or read
+    from the prompt cache, so add those back to get the whole prompt (the same
+    meaning ``prompt_tokens`` has for OpenAI usage)."""
+    if not usage:
+        return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+
+    def _count(name: str) -> int:
+        value = usage.get(name) if isinstance(usage, dict) else getattr(usage, name, 0)
+        try:
+            return int(value or 0)
+        except (OverflowError, TypeError, ValueError):
+            return 0  # a bad usage field must not fail a call that worked
+
+    prompt_tokens = _count("input_tokens") + _count("cache_creation_input_tokens") + _count("cache_read_input_tokens")
+    completion_tokens = _count("output_tokens")
+    return {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens,
+    }
+
+
 def usage_from_responses_usage(usage: Any) -> dict[str, int]:
     if not usage:
         return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
