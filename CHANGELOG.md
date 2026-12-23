@@ -154,6 +154,16 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
+  preserves the transcript harvest cursor so the next harvest can still read
+  sessions that arrived before the replay.
+- SkillOpt-Sleep's miner records a mined task as satisfied only when the reply
+  gives `"satisfied": true`. The field was read with `bool(...)`, so a string
+  such as `"false"` or `"no"` was recorded as a success (thanks @Shizoqua).
+- The OfficeQA search-query parser keeps a query that contains a comma when the
+  model wrote it as JSON. A single JSON query such as `"Treasury Bulletin, 1941"`
+  was split into `Treasury Bulletin` and `1941`. Only a plain-text reply is split now
+  (thanks @Shizoqua).
 - The OfficeQA `read` and `grep` tools return an observation when the file is
   missing or is not UTF-8 text. Those errors used to escape the tool loop and end
   the attempt, so the model never received a message it could act on (thanks @Shizoqua).
@@ -340,6 +350,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   candidate reused both numbers. This adds one selection rollout per epoch
   boundary in force-write mode (none when the exact skill text is already
   cached). The validation-best skill and gated mode are unchanged (#404).
+- SkillOpt-Sleep compares each validation row separately when task IDs repeat.
+  Previously the last score for an ID could hide a regression on an earlier
+  row, letting an edit pass `gate_no_regression` and misreporting task changes.
 - Close four ways invalid evidence could reach the SkillOpt-Sleep gate: recall
   no longer brings a content twin of tonight's held-out task into training,
   a measured tool route no longer credits a self-reported `TOOL_CALL:` marker,
@@ -461,6 +474,14 @@ All notable changes to SkillOpt are documented here. This project adheres to
   or directly after a negation (`no thanks`, `not great`) no longer counts as
   approval, and curly apostrophes are normalized so `didn’t` is detected
   (thanks @Vidwaansinghania, #457).
+- SkillOpt-Sleep's heuristic miner respects the order of feedback. Its
+  docstring says "negative feedback present and no later positive -> fail",
+  but any negative signal gave `fail`, so a session where the user said
+  "that's wrong" and then "perfect, thanks" was mined as a failed task. The
+  Claude Code harvester now records signals per user turn
+  (`SessionDigest.feedback_by_turn`), and a task whose last negative turn is
+  followed by approval is mined as `success`. Harvesters that do not record
+  turn order keep the old rule (thanks @Vidwaansinghania).
 
 ### Security
 - Prevent managed-identity credentials from being sent to non-Azure or
