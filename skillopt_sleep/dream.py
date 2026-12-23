@@ -60,8 +60,15 @@ def dream_augment(real_tasks: List[TaskRecord], *, factor: int = 1) -> List[Task
 
 # ── associative recall (experience replay of similar past tasks) ──────────────
 
+# One token per CJK/kana/hangul character, and one per unicode word otherwise.
+_TOKEN_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]|[^\W_]+")
+
+
 def _tokens(text: str) -> set:
-    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) > 2}
+    # Keep ASCII words of three or more characters, and every non-ASCII token. The
+    # old pattern was ASCII-only: a Chinese intent produced no tokens at all, and an
+    # accented word such as "règle" was cut to "gle".
+    return {w for w in _TOKEN_RE.findall((text or "").lower()) if len(w) > 2 or not w.isascii()}
 
 
 def _normalize_split(value: str) -> str:
