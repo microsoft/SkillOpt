@@ -27,7 +27,7 @@ import openpyxl
 
 from skillopt.envs.spreadsheetbench.react_agent import run_react
 from skillopt.envs.spreadsheetbench.evaluator import (
-    evaluate, _generate_cell_names, _compare_cell_value,
+    evaluate, _answer_ranges, _generate_cell_names, _compare_cell_value,
 )
 from skillopt.envs.spreadsheetbench.executor import run_generated_code
 from skillopt.envs.task_output import (
@@ -109,6 +109,16 @@ def _find_test_cases(task_dir: str) -> list[tuple[str, str, str]]:
 _MAX_REPORT_CHARS = 12000      # head+tail char budget (~6000 head + 6000 tail)
 
 
+def _answer_position(item: dict) -> str:
+    position = item.get("answer_position", "")
+    sheet = item.get("answer_sheet", "")
+    if not position or not sheet or "!" in position:
+        return position
+    if "," in sheet and not sheet.startswith("'"):
+        sheet = openpyxl.utils.quote_sheetname(sheet)
+    return ",".join(f"{sheet}!{part.strip()}" for part in position.split(",") if part.strip())
+
+
 def _auto_verify_output(
     pred_path: str,
     gold_path: str,
@@ -131,18 +141,7 @@ def _auto_verify_output(
 
     lines = ["## Output Verification"]
     try:
-        for scr in (answer_position or "").split(","):
-            scr = scr.strip()
-            if not scr:
-                continue
-            if "!" in scr:
-                sheet_name, cell_range = scr.split("!", 1)
-                sheet_name = sheet_name.strip().strip("'\"")
-            else:
-                sheet_name = wb_gold.sheetnames[0]
-                cell_range = scr
-            cell_range = cell_range.strip().strip("'\"")
-
+        for sheet_name, cell_range in _answer_ranges(answer_position, wb_gold.sheetnames[0]):
             cell_names = _generate_cell_names(cell_range)
             ws_pred = wb_pred[sheet_name] if sheet_name in wb_pred.sheetnames else None
             ws_gold = wb_gold[sheet_name] if sheet_name in wb_gold.sheetnames else None
@@ -238,12 +237,7 @@ def process_one(
     unsafe_task_id = not _is_safe_task_id(task_id)
     instruction = item["instruction"]
     instruction_type = item.get("instruction_type", "")
-    answer_position = item.get("answer_position", "")
-    answer_sheet = item.get("answer_sheet", "")
-    if answer_position and answer_sheet and "!" not in answer_position:
-        answer_position_eval = f"{answer_sheet}!{answer_position}"
-    else:
-        answer_position_eval = answer_position
+    answer_position_eval = _answer_position(item)
 
     # Determine task_type from instruction_type
     itype_lower = (instruction_type or "").lower()
@@ -634,12 +628,7 @@ def process_one_codegen(
     unsafe_task_id = not _is_safe_task_id(task_id)
     instruction = item["instruction"]
     instruction_type = item.get("instruction_type", "")
-    answer_position = item.get("answer_position", "")
-    answer_sheet = item.get("answer_sheet", "")
-    if answer_position and answer_sheet and "!" not in answer_position:
-        answer_position_eval = f"{answer_sheet}!{answer_position}"
-    else:
-        answer_position_eval = answer_position
+    answer_position_eval = _answer_position(item)
 
     itype_lower = (instruction_type or "").lower()
     if "cell" in itype_lower:

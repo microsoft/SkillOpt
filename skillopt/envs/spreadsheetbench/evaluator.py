@@ -17,12 +17,12 @@ across a task's multiple test cases, not here.
 """
 from __future__ import annotations
 
+import csv
 import datetime
 import os
-import re
+from collections.abc import Iterator
 
 import openpyxl
-
 
 # ---------- value transform / compare (official port) ----------
 
@@ -98,6 +98,17 @@ def _generate_cell_names(range_str: str):
     return [f"{c}{r}" for c in cols for r in range(sr, er + 1)]
 
 
+def _answer_ranges(answer_position: str, default_sheet: str) -> Iterator[tuple[str, str]]:
+    # Excel quotes sheet names with single quotes and doubles embedded apostrophes.
+    parts = csv.reader([answer_position or ""], quotechar="'", skipinitialspace=True)
+    for part in next(parts):
+        if not part.strip():
+            continue
+        sheet, sep, cells = part.rpartition("!")
+        sheet_name = sheet.strip().strip('"') if sep else default_sheet
+        yield sheet_name, cells.strip().strip("'\"")
+
+
 def _cell_level_compare(wb_gt, wb_proc, sheet_name: str, cell_range: str):
     if sheet_name not in wb_proc.sheetnames:
         return False, f"worksheet not found: {sheet_name}"
@@ -125,17 +136,7 @@ def compare_workbooks(gt_file: str, proc_file: str, answer_position: str) -> tup
     try:
         ok_all = True
         msg_first = ""
-        for scr in (answer_position or "").split(","):
-            scr = scr.strip()
-            if not scr:
-                continue
-            if "!" in scr:
-                sheet_name, cell_range = scr.split("!", 1)
-                sheet_name = sheet_name.strip().strip("'\"")
-            else:
-                sheet_name = wb_gt.sheetnames[0]
-                cell_range = scr
-            cell_range = cell_range.strip().strip("'\"")
+        for sheet_name, cell_range in _answer_ranges(answer_position, wb_gt.sheetnames[0]):
             ok, msg = _cell_level_compare(wb_gt, wb_proc, sheet_name, cell_range)
             if not ok:
                 ok_all = False
