@@ -175,6 +175,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   archived every night, and recall scored every archive row, so one recurring
   task could fill all `recall_k` slots and keep the other similar tasks out of
   the dream. Recall now scores the newest copy of each archived ID.
+- `skillopt-sleep run --tasks-file` (and a handoff round resumed from its
+  task snapshot) now splits a tasks file that carries no splits by the
+  configured `val_fraction` and `test_fraction`. It used the default
+  validation fraction and held out no test slice whatever the config said.
+  An out-of-range fraction is now an error on this path too.
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.

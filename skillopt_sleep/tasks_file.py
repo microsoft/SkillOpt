@@ -44,20 +44,27 @@ def write_tasks_file(path: str, payload: Dict[str, Any]) -> str:
 def _normalize_tasks(
     tasks: List[TaskRecord],
     *,
-    holdout_fraction: float,
+    holdout_fraction: float | None,
+    test_fraction: float,
     seed: int,
 ) -> List[TaskRecord]:
     for task in tasks:
         task.split = normalize_task_split(task)
     if len(tasks) >= 2 and not any(task.split in {"val", "test"} for task in tasks):
-        tasks = assign_splits(tasks, holdout_fraction=holdout_fraction, seed=seed)
+        tasks = assign_splits(
+            tasks,
+            holdout_fraction=holdout_fraction,
+            test_fraction=test_fraction,
+            seed=seed,
+        )
     return tasks
 
 
 def load_tasks_file(
     path: str,
     *,
-    holdout_fraction: float = 0.34,
+    holdout_fraction: float = 0.34,  # the validation fraction (legacy name)
+    test_fraction: float = 0.0,
     seed: int = 42,
 ) -> Tuple[List[TaskRecord], Dict[str, Any]]:
     source = os.path.abspath(os.path.expanduser(path))
@@ -97,4 +104,9 @@ def load_tasks_file(
             "tasks file contains unusable rule checks:\n  " + "\n  ".join(errors)
         )
 
-    return _normalize_tasks(tasks, holdout_fraction=holdout_fraction, seed=seed), meta
+    return _normalize_tasks(
+        tasks,
+        holdout_fraction=holdout_fraction,
+        test_fraction=test_fraction,
+        seed=seed,
+    ), meta
