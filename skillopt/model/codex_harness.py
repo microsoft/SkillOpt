@@ -316,6 +316,17 @@ def _build_cursor_trace_summary(raw: str, response: str) -> str:
     return "\n".join(parts)
 
 
+def _timeout_output_text(value: str | bytes | None) -> str:
+    """Return the output a timed-out CLI printed, as text.
+
+    On POSIX, ``TimeoutExpired.stdout``/``.stderr`` are bytes even when the call
+    used ``text=True``.
+    """
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value or ""
+
+
 def _persist_artifacts(
     *,
     work_dir: str,
@@ -1415,8 +1426,8 @@ def _run_codex_cli_exec(
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
-        stdout = exc.stdout or ""
-        stderr = exc.stderr or ""
+        stdout = _timeout_output_text(exc.stdout)
+        stderr = _timeout_output_text(exc.stderr)
         raw = stdout
         if stderr:
             raw = f"{raw}\n[stderr]\n{stderr}" if raw else stderr
