@@ -503,10 +503,11 @@ def run_slow_update(
                 stage="slow_update",
             )
             result = extract_json(response)
-            if result and result.get("slow_update_content"):
+            content = str(result.get("slow_update_content") or "").strip() if result else ""
+            if content:
                 return {
                     "reasoning": str(result.get("reasoning", "")).strip(),
-                    "slow_update_content": str(result["slow_update_content"]).strip(),
+                    "slow_update_content": content,
                 }
             if parse_retries:
                 print(
