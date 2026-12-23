@@ -170,6 +170,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
 - A slow-update reply whose `slow_update_content` is only whitespace is now
   treated as unparsable, so `longitudinal_parse_retries` asks again. It was
   previously accepted and produced an empty update.
+- **SkillOpt-Sleep associative recall returns each archived task once.** A
+  request repeated on several nights is mined under the same task ID and
+  archived every night, and recall scored every archive row, so one recurring
+  task could fill all `recall_k` slots and keep the other similar tasks out of
+  the dream. Recall now scores the newest copy of each archived ID.
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.
