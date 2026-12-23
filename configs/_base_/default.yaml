@@ -67,7 +67,7 @@ model:
   minimax_region: ""            # global_en (default) or cn_zh; selects the base URL
   minimax_base_url: ""          # region base URL if blank
   minimax_api_key: ""
-  minimax_model: "MiniMax-M3"
+  minimax_model: "MiniMax-M3"  # Explicit M4 and M3.1 Flash are also supported
   minimax_temperature: "0.7"
   minimax_timeout_seconds: ""   # blank = use MINIMAX_TIMEOUT_SECONDS env var (default 300)
   minimax_max_tokens: "8000"

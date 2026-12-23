@@ -414,6 +414,20 @@ def _load_meta_skill_content(out_root: str, epoch: int) -> str:
         return ""
 
 
+def _latest_meta_skill(out_root: str, epoch: int) -> tuple[str, int]:
+    """Return the newest optimizer memory written at or before ``epoch`` and
+    the epoch that wrote it.
+
+    An epoch whose meta-skill update produced nothing (unparsable answer or a
+    failed call) leaves the memory as it was, instead of clearing it.
+    """
+    for source_epoch in range(epoch, 0, -1):
+        content = _load_meta_skill_content(out_root, source_epoch)
+        if content:
+            return content, source_epoch
+    return "", 0
+
+
 def _load_runtime_state(out_root: str) -> dict | None:
     path = os.path.join(out_root, "runtime_state.json")
     if not os.path.exists(path):
@@ -863,7 +877,7 @@ class ReflACTTrainer:
         )
         minimax_model_cfg = cfg.get("minimax_model")
         if minimax_model_cfg and cfg.get("target_backend") == "minimax_chat":
-            set_target_deployment(str(minimax_model_cfg))
+            set_target_deployment(str(cfg.get("target_model") or minimax_model_cfg))
         configure_openai_compatible(
             base_url=cfg.get("openai_compatible_base_url") or None,
             api_key=cfg.get("openai_compatible_api_key") or None,
@@ -1224,10 +1238,10 @@ class ReflACTTrainer:
             # Step buffer: accumulates per-step context (failure patterns +
             # rejected edits) within this epoch so optimizers see full history.
             step_buffer: list[dict] = []
-            active_meta_skill = (
-                _load_meta_skill_content(out_root, epoch - 1)
+            active_meta_skill, meta_skill_epoch = (
+                _latest_meta_skill(out_root, epoch - 1)
                 if cfg.get("use_meta_skill", False)
-                else ""
+                else ("", 0)
             )
 
             print(
@@ -1236,7 +1250,7 @@ class ReflACTTrainer:
             )
             if active_meta_skill:
                 print(
-                    f"  [meta skill] loaded from epoch {epoch - 1} "
+                    f"  [meta skill] loaded from epoch {meta_skill_epoch} "
                     f"({len(active_meta_skill)} chars)"
                 )
 
@@ -2237,7 +2251,7 @@ class ReflACTTrainer:
                     prev_epoch_records = [h for h in history if h.get("epoch") == epoch - 1]
                     prev_epoch_last_step = prev_epoch_records[-1]["step"]
                     prev_skill = _load_skill(out_root, prev_epoch_last_step)
-                    prev_meta_skill = _load_meta_skill_content(out_root, epoch - 1)
+                    prev_meta_skill, _ = _latest_meta_skill(out_root, epoch - 1)
 
                     if epoch_comparison_pairs is None:
                         meta_n = cfg.get("slow_update_samples", 20)
