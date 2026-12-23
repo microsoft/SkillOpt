@@ -329,3 +329,83 @@ def test_resume_after_force_write_does_not_remeasure(
     done_adapter = _make_adapter(out_root, [])
     trainer_mod.ReflACTTrainer(dict(cfg), done_adapter).train()
     done_adapter.rollout.assert_not_called()
+
+
+def _count_final_rollouts(calls):
+    return sum(call == "final_selection_eval" for call in calls)
+
+
+def test_final_skill_is_not_measured_twice(tmp_path, monkeypatch):
+    # The final skill (SLOW-B) already scored 0.45 against a best of 0.8. A
+    # lucky second rollout must not promote it.
+    _stub_optimizer(monkeypatch, slow_contents=_SLOW_AB)
+    cfg = _cfg(tmp_path, eval_test=True, test_env_num=1)
+    out_root = cfg["out_root"]
+    calls: list[str] = []
+    adapter = _make_adapter(out_root, calls)
+    adapter.get_task_types.return_value = []
+    measured = adapter.rollout.side_effect
+
+    def lucky_rerun(env, skill, out_dir, **kwargs):
+        rows = measured(env, skill, out_dir, **kwargs)
+        if out_dir.endswith("final_selection_eval"):
+            rows[0]["hard"] = 1.0
+        return rows
+
+    adapter.rollout.side_effect = lucky_rerun
+    summary = trainer_mod.ReflACTTrainer(cfg, adapter).train()
+
+    assert _count_final_rollouts(calls) == 0
+    assert summary["final_selection_hard"] == 0.45
+    assert summary["best_origin"] == "step_0002"
+    assert "SLOW-B" not in _read_text(out_root, "best_skill.md")
+
+
+@pytest.mark.parametrize("eval_test", [True, False])
+def test_better_final_skill_is_promoted(tmp_path, monkeypatch, eval_test):
+    _stub_optimizer(monkeypatch, slow_contents=_SLOW_AB)
+    cfg = _cfg(tmp_path, eval_test=eval_test, test_env_num=1)
+    out_root = cfg["out_root"]
+    calls: list[str] = []
+    adapter = _make_adapter(out_root, calls, overrides={"SLOW-B": (0.95, 0.95)})
+    adapter.get_task_types.return_value = []
+    summary = trainer_mod.ReflACTTrainer(cfg, adapter).train()
+
+    assert _count_final_rollouts(calls) == 0
+    assert summary["best_selection_hard"] == 0.95
+    assert summary["best_origin"] == "slow_update_epoch_03"
+    assert "SLOW-B" in _read_text(out_root, "best_skill.md")
+    assert _read_json(out_root, "runtime_state.json")["best_score"] == 0.95
+
+
+def test_resumed_run_reuses_final_skill_score(tmp_path, monkeypatch):
+    # The first run stops after the last slow update, before the test phase.
+    _stub_optimizer(monkeypatch, slow_contents=_SLOW_AB)
+    cfg = _cfg(tmp_path)
+    out_root = cfg["out_root"]
+    trainer_mod.ReflACTTrainer(dict(cfg), _make_adapter(out_root, [])).train()
+
+    calls: list[str] = []
+    adapter = _make_adapter(out_root, calls)
+    adapter.get_task_types.return_value = []
+    summary = trainer_mod.ReflACTTrainer(
+        dict(cfg, eval_test=True, test_env_num=1), adapter,
+    ).train()
+
+    assert _count_final_rollouts(calls) == 0
+    assert summary["final_selection_hard"] == 0.45
+
+
+@pytest.mark.parametrize("eval_test, expected_rollouts", [(True, 1), (False, 0)])
+def test_unmeasured_final_skill_is_rolled_out_only_with_eval_test(
+    tmp_path, monkeypatch, eval_test, expected_rollouts,
+):
+    # Epoch 1 adds an empty slow-update field, so the final text has no score.
+    _stub_optimizer(monkeypatch, slow_contents={})
+    cfg = _cfg(tmp_path, num_epochs=1, eval_test=eval_test, test_env_num=1)
+    calls: list[str] = []
+    adapter = _make_adapter(cfg["out_root"], calls)
+    adapter.get_task_types.return_value = []
+    trainer_mod.ReflACTTrainer(cfg, adapter).train()
+
+    assert _count_final_rollouts(calls) == expected_rollouts

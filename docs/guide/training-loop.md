@@ -114,8 +114,8 @@ gate, then measures that skill once on the selection split, so later step gates
 compare candidates against a score it actually achieved. That costs one
 selection rollout per epoch boundary (none when the exact skill text was
 already scored). The injection itself never replaces the validation-best
-skill; only the final-skill validation at the end of training (run when
-`evaluation.eval_test` is on) can promote the final skill.
+skill. At the end of training, the final skill becomes the best skill if its
+measured selection score is higher. The score is reused, not measured again.
 
 ### Meta Skill
 
