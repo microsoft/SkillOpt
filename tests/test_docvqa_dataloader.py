@@ -77,10 +77,7 @@ def test_loader_reads_a_comma_number_answer_from_csv(tmp_path):
 @pytest.mark.parametrize("suffix", ["json", "jsonl", "csv"])
 def test_ratio_split_reloads_docvqa_answers(tmp_path, suffix):
     source = tmp_path / f"questions.{suffix}"
-    rows = [
-        {"id": str(i), "question": f"Q{i}?", "image_path": f"{i}.png", "answer": "1,234"}
-        for i in range(10)
-    ]
+    rows = [{"id": str(i), "question": f"Q{i}?", "image_path": f"{i}.png", "answer": "1,234"} for i in range(10)]
     if suffix == "csv":
         with source.open("w", encoding="utf-8", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=rows[0])
@@ -91,6 +88,7 @@ def test_ratio_split_reloads_docvqa_answers(tmp_path, suffix):
         rows[1]["answer"] = 0
         rows[2]["answer"] = ""
         rows[2]["ground_truth"] = "Paris"
+        rows[3] = {"id": "3", "question": "Total? document_path: invoice.png", "answer": "0.50"}
         text = json.dumps(rows) if suffix == "json" else "\n".join(map(json.dumps, rows))
         source.write_text(text, encoding="utf-8")
 
@@ -107,3 +105,16 @@ def test_ratio_split_reloads_docvqa_answers(tmp_path, suffix):
         assert items["0"]["answers"] == ["1,234", "1234"]
         assert items["1"]["answers"] == ["0"]
         assert items["2"]["answers"] == ["Paris"]
+        assert items["3"]["image_paths"] == ["invoice.png"]
+
+
+def test_split_dir_keeps_csv_precedence_and_can_reload_generated_items(tmp_path):
+    loader = DocVQADataLoader(split_mode="split_dir")
+    with pytest.raises(FileNotFoundError, match="items.json"):
+        loader.load_split_items(str(tmp_path))
+
+    (tmp_path / "items.json").write_text('[{"answers": [0, "zero"]}]', encoding="utf-8")
+    assert loader.load_split_items(str(tmp_path))[0]["answers"] == ["0", "zero"]
+    (tmp_path / "val.csv").write_text("answer\nParis\n", encoding="utf-8")
+    assert loader.load_split_items(str(tmp_path))[0]["answer"] == "Paris"
+    assert DocVQADataLoader(split_mode="ratio").load_split_items(str(tmp_path))[0]["answer"] == "0"
