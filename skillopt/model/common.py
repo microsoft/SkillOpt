@@ -167,10 +167,13 @@ class CompatAssistantMessage:
     content: str
     tool_calls: list[CompatToolCall] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
+    reasoning_content: str | None = None
 
     def model_dump(self, mode: str = "json") -> dict[str, Any]:
         del mode
         data: dict[str, Any] = {"role": "assistant", "content": self.content}
+        if self.reasoning_content is not None:
+            data["reasoning_content"] = self.reasoning_content
         if self.tool_calls:
             data["tool_calls"] = [tool_call.model_dump() for tool_call in self.tool_calls]
         return data
@@ -186,6 +189,29 @@ def usage_from_openai_usage(usage: Any) -> dict[str, int]:
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "total_tokens": total_tokens,
+    }
+
+
+def usage_from_claude_usage(usage: Any) -> dict[str, int]:
+    """Claude's ``input_tokens`` leave out the prompt tokens written to or read
+    from the prompt cache, so add those back to get the whole prompt (the same
+    meaning ``prompt_tokens`` has for OpenAI usage)."""
+    if not usage:
+        return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+
+    def _count(name: str) -> int:
+        value = usage.get(name) if isinstance(usage, dict) else getattr(usage, name, 0)
+        try:
+            return int(value or 0)
+        except (OverflowError, TypeError, ValueError):
+            return 0  # a bad usage field must not fail a call that worked
+
+    prompt_tokens = _count("input_tokens") + _count("cache_creation_input_tokens") + _count("cache_read_input_tokens")
+    completion_tokens = _count("output_tokens")
+    return {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens,
     }
 
 
@@ -244,3 +270,24 @@ def compat_message_from_responses_output(output: list[Any]) -> CompatAssistantMe
             if part_type in {"output_text", "text"}:
                 text_parts.append(getattr(part, "text", "") or "")
     return CompatAssistantMessage(content="".join(text_parts), tool_calls=tool_calls)
+
+
+class HTTPStatusError(RuntimeError):
+    """A RuntimeError that carries the HTTP status code of a failed request."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def is_retryable_error(exc: BaseException) -> bool:
+    """Return True when a failed model call may succeed if it is tried again.
+
+    An HTTP status of 408, 429 or 5xx is retryable. Any other 4xx, such as 400
+    or 401, is permanent, because the same request will fail again. An error
+    without a status, such as a connection failure or a timeout, is retryable.
+    """
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int) and not isinstance(status, bool):
+        return status in {408, 429} or status >= 500
+    return True

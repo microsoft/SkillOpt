@@ -154,11 +154,34 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- Chat backends that use the Responses API now send multimodal user content
+  as input parts. Text parts become `input_text` and image parts become
+  `input_image`, instead of the Python repr of the parts list.
+- A dataset file that holds a single record, as one JSON object or as one
+  JSONL line, now loads as one item. It was previously split into the
+  record's field values.
+- Slow-update guidance that contains a protected-region marker no longer
+  closes the region early. The marker is removed before the guidance is
+  written, so the rest of the guidance stays inside the region.
 - LiveMathematicianBench items with more than seven choices load and shuffle
   without an `IndexError`. Choice labels now run through the whole alphabet.
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.
+- SkillOpt-Sleep's miner records a mined task as satisfied only when the reply
+  gives `"satisfied": true`. The field was read with `bool(...)`, so a string
+  such as `"false"` or `"no"` was recorded as a success (thanks @Shizoqua).
+- The OfficeQA search-query parser keeps a query that contains a comma when the
+  model wrote it as JSON. A single JSON query such as `"Treasury Bulletin, 1941"`
+  was split into `Treasury Bulletin` and `1941`. Only a plain-text reply is split now
+  (thanks @Shizoqua).
+- The OfficeQA `read` and `grep` tools return an observation when the file is
+  missing or is not UTF-8 text. Those errors used to escape the tool loop and end
+  the attempt, so the model never received a message it could act on (thanks @Shizoqua).
+- The OpenAI-compatible and Qwen backends raise a permanent HTTP error, such as
+  400 or 401, after one call instead of retrying it five times with backoff.
+  Timeouts, rate limits (408 and 429), server errors (5xx) and connection failures
+  are still retried (thanks @Shizoqua).
 - OfficeQA matches a negative number written with a Unicode minus sign
   (U+2212) against its hyphen-minus form. PDF-extracted tables often write
   `−5.2` with U+2212, which normalized differently from the gold `-5.2`, so a
@@ -287,6 +310,14 @@ All notable changes to SkillOpt are documented here. This project adheres to
   and `qwen_chat` skipped its `qwen_chat_*` settings. These targets now go
   through the shared router, as ReAct mode does; `openai_chat` is unchanged
   (#445).
+- SpreadsheetBench no longer scores prediction files left by an earlier run.
+  The rollout took an existing `<no>_pred.xlsx` as this run's output, so
+  re-running into the folder of an interrupted run could score the old
+  workbook (single mode didn't even run the new code), and ReAct could reuse
+  an old `solution.py` for the other test cases. Before a batch starts, both
+  batch runners now delete those files for each pending task. Folders that
+  are links, or that a finished task also uses, are left alone, and a file
+  that can't be removed fails only its task (#539).
 - ALFWorld executes the action that the rollout records. The projection took
   the first `<action>` and the first `</action>` separately, so a `</action>`
   mentioned in the reasoning sent an empty action to the environment while the
@@ -319,6 +350,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   without `node`, so a scheduled Claude or Codex night could not call its
   model. A `%` in the project path is also escaped now, since cron cut the
   command there (#447).
+- `skillopt-sleep unschedule` for a project now says when it removed nothing,
+  and exits 1. It printed "Removed." and exited 0 whenever no managed cron
+  entry matched the project, for example one scheduled under a symlinked path
+  to the same directory, so the nightly job (with `--auto-adopt`, if set) kept
+  running. The Windows branch already reported this as a failure (#526).
 - `insert_after` with a target that ends in a newline now inserts right
   after that line instead of after the next one, which could file the new
   text under the following heading or inside a protected region (#407).
@@ -357,12 +393,27 @@ All notable changes to SkillOpt are documented here. This project adheres to
   symlinked `~/code/app` (or `/tmp/x` on macOS) found none of the project's
   sessions, and a `run` still moved the checkpoint. `$HOME` and `/` are still
   never matched as an ancestor of the project, under either spelling (#464).
+- The Devin harvest keeps every reply with the prompt it answers. It paired the
+  Nth user message with the Nth agent message, so when Devin sent more than one
+  message in a turn, the extra ones were dropped or moved to the next prompt,
+  and the mined task's `attempted_solution` came from the wrong message. Agent
+  messages are now grouped by turn and written in order, and session start
+  and end times are unchanged. A prompt with no reply gets an empty assistant
+  record instead of `[no reply recorded]`, which the miner took as the
+  agent's answer (#545).
 - The `claude_code_exec` target treats a non-zero `claude -p` exit as a failed
   call. In text mode the CLI prints an error result such as `API Error: 529 ...`
   or `Execution error` to stdout and exits 1, and that text was returned as the
   task's final answer, scored, and passed to reflection. The call now raises, as
   the `codex_exec`, `cursor_exec` and `copilot_exec` paths already do, and the
   trace of every attempt is still saved (#482).
+- Claude token counts include prompt-cache tokens. Claude reports
+  `input_tokens` without the tokens written to or read from the prompt cache,
+  and Claude Code caches its own system prompt when prompt caching is on, so
+  the `prompt_tokens` that `claude_chat` and the `claude_code_exec` chat calls
+  add to the per-step `tokens` and to `summary.json` were a tiny fraction of
+  the real input. They are now the sum of all three, as `prompt_tokens` already
+  is for the OpenAI backends (#547).
 - Apply Codex executable and sandbox aliases consistently across inherited
   YAML, CLI overrides, training, and eval-only entry points. Codex CLI calls
   now use explicit sandbox and approval settings instead of the retired
@@ -392,6 +443,13 @@ All notable changes to SkillOpt are documented here. This project adheres to
   pipe (the Copilot MCP plugin, `ssh host cmd`, `docker run -i`) hung until the
   rollout timed out, or sent whatever arrived on that pipe to the model
   (#490).
+- A `codex_exec` rollout that hits `exec_timeout` saves what Codex printed to
+  `codex_raw.txt` as text. On Linux and macOS Python hands that output back as
+  bytes. When only one stream had output (usually Codex's banner on stderr)
+  and `codex_raw.txt` had no earlier turn, saving it raised `TypeError: write()
+  argument must be str, not bytes`, which replaced the timeout as the rollout's
+  error and left `codex_raw.txt` empty. Otherwise the output was saved as
+  `b'...'` text (#524).
 - Exclude sub-agent transcripts and plugin-generated sessions from Sleep task
   mining (thanks @codeL1985, #99).
 - Normalize validation-gate density against the proposed edits and handle
