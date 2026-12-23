@@ -165,6 +165,8 @@ All notable changes to SkillOpt are documented here. This project adheres to
   written, so the rest of the guidance stays inside the region.
 - LiveMathematicianBench items with more than seven choices load and shuffle
   without an `IndexError`. Choice labels now run through the whole alphabet.
+- Setting `optimizer.meta_learning_rate` now emits a warning that it has no
+  effect. The value was previously accepted and ignored without any message.
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.
