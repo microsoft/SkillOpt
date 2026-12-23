@@ -157,6 +157,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.
+- SkillOpt-Sleep's miner records a mined task as satisfied only when the reply
+  gives `"satisfied": true`. The field was read with `bool(...)`, so a string
+  such as `"false"` or `"no"` was recorded as a success (thanks @Shizoqua).
 - OfficeQA matches a negative number written with a Unicode minus sign
   (U+2212) against its hyphen-minus form. PDF-extracted tables often write
   `−5.2` with U+2212, which normalized differently from the gold `-5.2`, so a
