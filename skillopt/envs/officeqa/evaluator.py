@@ -43,7 +43,7 @@ def _bracketed_amount_to_negative(text: str) -> str:
     return f"-{number}{inside}{outside}"
 
 
-def normalize_answer(text: str) -> str:
+def normalize_answer(text: str, *, keep_scale: bool = False) -> str:
     text = text.lower().strip()
     # PDF-extracted tables often write a negative sign as U+2212 (minus sign).
     text = text.replace("\u2212", "-")
@@ -57,25 +57,51 @@ def normalize_answer(text: str) -> str:
     text = "".join(ch for ch in text if ch not in string.punctuation or ch in _NUMERIC_CHARS or ch == "%")
     # "." is kept for decimals; a period not followed by a digit is sentence punctuation.
     text = re.sub(r"\.(?!\d)", "", text)
-    text = re.sub(r"\b(million|millions|billion|billions|dollars|dollar|nominal)\b", " ", text)
+    text = re.sub(r"\b(dollars|dollar|nominal)\b", " ", text)
+    text = _SCALE_RE.sub(r" \1 " if keep_scale else " ", text)
     # Equal numbers compare equal however many trailing zeros they are written with.
     text = " ".join(_canonical_number(token) for token in text.split())
     return text
 
 
+def _words_with_scale(text: str) -> list[tuple[str, str]]:
+    """Pair each word with the scale after it: "1 million 2" -> [("1", "million"), ("2", "")]."""
+    pairs = [("", "")]
+    for token in text.split():
+        if _SCALE_RE.fullmatch(token):
+            pairs[-1] = (pairs[-1][0], token)
+        else:
+            pairs.append((token, ""))
+    return pairs
+
+
+def _scales_conflict(pred_text: str, gold_text: str) -> bool:
+    """Whether two answers, normalized with their scales kept, disagree on a scale."""
+    pred_scales, gold_scales = set(_SCALE_RE.findall(pred_text)), set(_SCALE_RE.findall(gold_text))
+    if not pred_scales or not gold_scales:
+        return False
+    if pred_scales.isdisjoint(gold_scales):
+        return True
+    # Line up equal amounts, in whatever order they are listed, and compare their scales.
+    pred_pairs = sorted(_words_with_scale(pred_text), key=lambda pair: pair[0])
+    gold_pairs = sorted(_words_with_scale(gold_text), key=lambda pair: pair[0])
+    if [word for word, _ in pred_pairs] != [word for word, _ in gold_pairs]:
+        return False
+    return any(pred and gold and pred != gold for (_, pred), (_, gold) in zip(pred_pairs, gold_pairs))
+
+
 def _normalize_pair(prediction: str, gold: str) -> tuple[str, str]:
     """Normalize both answers, keeping the scale words when the two sides disagree.
 
-    ``normalize_answer`` drops "million" and "billion" so that a scale written on
-    one side only still matches. When both sides name one, the scales must agree.
+    ``normalize_answer`` drops "million" and "billion" so that an amount with a
+    scale still matches the same amount without one. When both name a scale, the
+    scales must agree.
     """
-    pred_text, gold_text = normalize_answer(prediction), normalize_answer(gold)
-    pred_scales = set(_SCALE_RE.findall(prediction.lower()))
-    gold_scales = set(_SCALE_RE.findall(gold.lower()))
-    if pred_scales and gold_scales and pred_scales.isdisjoint(gold_scales):
-        pred_text = " ".join([pred_text, *sorted(pred_scales)])
-        gold_text = " ".join([gold_text, *sorted(gold_scales)])
-    return pred_text, gold_text
+    pred_text = normalize_answer(prediction, keep_scale=True)
+    gold_text = normalize_answer(gold, keep_scale=True)
+    if _scales_conflict(pred_text, gold_text):
+        return pred_text, gold_text
+    return normalize_answer(prediction), normalize_answer(gold)
 
 
 def exact_match(prediction: str, gold: str) -> float:

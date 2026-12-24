@@ -201,8 +201,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   Financial tables write a negative as `(1,234)`; the brackets were dropped as
   punctuation, so it matched `1,234` and missed `-1,234`. An answer that is one
   bracketed amount now counts as negative, except a bare year such as `(2019)`
-  and zero. `$5.2 billion` also no longer matches `$5.2 million`; a scale written
-  on one side only still matches.
+  and zero. `$5.2 billion` also no longer matches `$5.2 million`, and in a list
+  each amount is held to its own scale: `[1 million, 2 billion]` no longer matches
+  `[1 million, 2 million]`. A scale written on one side only still matches.
 - OfficeQA matches a negative number written with a Unicode minus sign
   (U+2212) against its hyphen-minus form. PDF-extracted tables often write
   `−5.2` with U+2212, which normalized differently from the gold `-5.2`, so a
