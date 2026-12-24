@@ -481,6 +481,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   run showed up as its `skills/` and `steps/` folders with no score. It now
   lists each run with its benchmark, best selection score and step count, from
   `config.json`, `summary.json` and `history.json` (#492).
+- The WebUI and the research MCP server read the training output as UTF-8. On
+  Windows with a Chinese, Japanese or Korean code page, the WebUI stopped
+  reading at the first `—` or `→`, and the training hung (#598).
 - Surface Claude CLI spawn failures instead of silently turning them into zero
   scores (thanks @Phoenix0531-sudo, #126).
 - Improve Claude CLI behavior on Windows, including `.cmd` resolution and
