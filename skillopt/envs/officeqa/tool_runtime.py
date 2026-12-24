@@ -526,8 +526,16 @@ def run_tool(name: str, arguments: dict, *, allowed_roots: list[str], allowed_fi
             return "read(path='')", "[read error: missing path]"
         if not _is_allowed(path, allowed_roots, allowed_files):
             return f"read(path={path!r})", "[read error: path not allowed]"
-        start = max(int(arguments.get("start") or 1), 1)
-        limit = max(int(arguments.get("limit") or 80), 1)
+        try:
+            raw_start = arguments.get("start")
+            raw_limit = arguments.get("limit")
+            for raw in (raw_start, raw_limit):
+                if isinstance(raw, bool) or (raw is not None and not isinstance(raw, (int, float, str))):
+                    raise ValueError("start and limit must be integers")
+            start = max(int(raw_start or 1), 1)
+            limit = max(int(raw_limit or 80), 1)
+        except (TypeError, ValueError, OverflowError):
+            return f"read(path={path!r})", "[read error: start and limit must be integers]"
         try:
             with open(path, encoding="utf-8") as f:
                 lines = f.readlines()
