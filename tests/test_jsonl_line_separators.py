@@ -97,6 +97,14 @@ def test_cursor():
     assert CursorCliBackend._terminal_result(raw) == {"type": "result", "result": ANSWER}
 
 
+def test_cursor_returns_the_last_result():
+    # an earlier result must not stand in for a later one that was cut in two
+    raw = _jsonl({"type": "result", "result": "earlier"}, {"type": "result", "result": ANSWER})
+
+    assert codex_harness._parse_cursor_terminal(raw) == (ANSWER, "")
+    assert CursorCliBackend._terminal_result(raw) == {"type": "result", "result": ANSWER}
+
+
 def test_cursor_trace():
     event = {"type": "system", "subtype": "init", "model": ANSWER}
 
