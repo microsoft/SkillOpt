@@ -88,7 +88,7 @@ def _run_script(script_rel: str, args: dict, *, required: tuple[str, ...] = ()) 
     try:
         proc = subprocess.run(
             cmd, cwd=REPO_ROOT, capture_output=True, text=True,
-            timeout=RUN_TIMEOUT_SECONDS,
+            encoding="utf-8", errors="replace", timeout=RUN_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:
         return f"[error] run exceeded {RUN_TIMEOUT_SECONDS}s timeout: {' '.join(cmd)}"
@@ -210,6 +210,9 @@ def handle(req: dict):
 
 
 def main() -> int:
+    # MCP messages are UTF-8, but on Windows stdin uses the ANSI code page.
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8")
     for line in sys.stdin:
         line = line.strip()
         if not line:

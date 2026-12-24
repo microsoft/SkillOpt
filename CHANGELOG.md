@@ -546,6 +546,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   only. For a Qwen target it then checks the server at the URL training uses.
   A role backend training would reject, such as `target_backend: codex`, is
   now reported before launch (#575).
+- The WebUI and the research MCP server read the training output as UTF-8. On
+  Windows with a Chinese, Japanese or Korean code page, the WebUI stopped
+  reading at the first `—` or `→`, and the training hung (#598).
 - Surface Claude CLI spawn failures instead of silently turning them into zero
   scores (thanks @Phoenix0531-sudo, #126).
 - Improve Claude CLI behavior on Windows, including `.cmd` resolution and
