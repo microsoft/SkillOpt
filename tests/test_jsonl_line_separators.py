@@ -98,9 +98,10 @@ def test_cursor():
 
 
 def test_cursor_trace():
-    event = {"type": "system", "model": ANSWER}
+    event = {"type": "system", "subtype": "init", "model": ANSWER}
 
     assert json.loads(codex_harness._sanitize_cursor_trace(_jsonl(event))) == event
+    assert f"- model: {ANSWER}\n" in codex_harness._build_cursor_trace_summary(_jsonl(event), "")
 
 
 def test_opencode():
