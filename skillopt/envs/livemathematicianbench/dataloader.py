@@ -10,7 +10,7 @@ import string
 from typing import Any
 
 from skillopt.datasets.base import BatchSpec, SplitDataLoader
-
+from skillopt.envs.livemathematicianbench.evaluator import normalize_label
 
 # ── Raw data loading utilities (for preprocessing / standalone eval) ─────
 
@@ -71,10 +71,6 @@ def _coerce_theorem_types(raw: Any) -> list[str]:
     return [text] if text else []
 
 
-def _normalize_label(text: str) -> str:
-    return str(text).strip().upper().rstrip(".):")
-
-
 def _normalize_item(item: dict, row_idx: int, source_path: str) -> dict:
     mcq = item.get("mcq", {}) if isinstance(item.get("mcq"), dict) else {}
     question = str(mcq.get("question") or item.get("question") or "").strip()
@@ -82,21 +78,27 @@ def _normalize_item(item: dict, row_idx: int, source_path: str) -> dict:
     correct = mcq.get("correct_choice") or item.get("correct_choice") or {}
 
     if isinstance(correct, dict):
-        correct_label = _normalize_label(correct.get("label", ""))
+        correct_label = normalize_label(correct.get("label", ""))
         correct_text = str(correct.get("text") or "").strip()
     else:
-        correct_label = _normalize_label(correct)
+        correct_label = normalize_label(correct)
         correct_text = ""
 
     choice_by_label = {
-        _normalize_label(choice["label"]): choice["text"]
+        normalize_label(choice["label"]): choice["text"]
         for choice in choices
     }
     if correct_label and not correct_text:
         correct_text = choice_by_label.get(correct_label, "")
     if correct_label and correct_text and correct_label not in choice_by_label:
         choices.append({"label": correct_label, "text": correct_text})
-        choices.sort(key=lambda choice: _CHOICE_LABELS.index(choice["label"]) if choice["label"] in _CHOICE_LABELS else len(_CHOICE_LABELS))
+        choices.sort(
+            key=lambda choice: (
+                _CHOICE_LABELS.index(label)
+                if (label := normalize_label(choice["label"])) in _CHOICE_LABELS
+                else len(_CHOICE_LABELS)
+            )
+        )
         choice_by_label[correct_label] = correct_text
 
     month = str(item.get("month") or "").strip()
@@ -210,13 +212,13 @@ class LiveMathematicianBenchDataLoader(SplitDataLoader):
         rng = random.Random(self._item_shuffle_seed(str(item["id"]), seed))
         rng.shuffle(shuffled_choices)
 
-        original_correct = _normalize_label(item["correct_choice"]["label"])
+        original_correct = normalize_label(item["correct_choice"]["label"])
         remapped_choices: list[dict] = []
         new_correct_choice = dict(item["correct_choice"])
 
         for idx, choice in enumerate(shuffled_choices):
             new_label = _CHOICE_LABELS[idx]
-            old_label = _normalize_label(choice["label"])
+            old_label = normalize_label(choice["label"])
             remapped_choices.append({"label": new_label, "text": choice["text"]})
             if old_label == original_correct:
                 new_correct_choice = {"label": new_label, "text": choice["text"]}
