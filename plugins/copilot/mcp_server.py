@@ -246,7 +246,8 @@ def _run_engine(action: str, args: object) -> EngineResult:
     if action == "adopt":
         _append_adopt_args(cmd, args)
     try:
-        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=3600)
+        proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=3600)
     except Exception as e:
         return EngineResult(f"[error] failed to run engine: {e}", 1)
     out = (proc.stdout or "").strip()
@@ -368,6 +369,9 @@ def handle(req: object):
 
 
 def main() -> int:
+    # MCP messages are UTF-8, but on Windows stdin uses the ANSI code page.
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8")
     for line in sys.stdin:
         line = line.strip()
         if not line:

@@ -421,6 +421,10 @@ All notable changes to SkillOpt are documented here. This project adheres to
   and end times are unchanged. A prompt with no reply gets an empty assistant
   record instead of `[no reply recorded]`, which the miner took as the
   agent's answer (#545).
+- SkillOpt-Sleep's commands and its Copilot and Devin MCP servers use UTF-8 for
+  pipes on Windows. `status` and `harvest` crashed on characters outside the
+  ANSI code page, such as the `→` in the report, the Devin harvest always
+  failed, and non-ASCII arguments were garbled (#600).
 - The `claude_code_exec` target treats a non-zero `claude -p` exit as a failed
   call. In text mode the CLI prints an error result such as `API Error: 529 ...`
   or `Execution error` to stdout and exits 1, and that text was returned as the

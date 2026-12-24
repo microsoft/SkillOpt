@@ -34,6 +34,7 @@ from typing import Any, Dict
 
 from skillopt_sleep.backend import CursorBackendError
 from skillopt_sleep.config import ConfigError, load_config
+from skillopt_sleep.console import force_utf8_stdout_stderr
 from skillopt_sleep.cycle import _one_line_display_text, _resolve_split_fractions, run_sleep_cycle
 from skillopt_sleep.harvest import format_harvest_note
 from skillopt_sleep.harvest_sources import harvest_for_config, normalize_transcript_source
@@ -870,6 +871,7 @@ def cmd_unschedule(args) -> int:
 
 
 def main(argv=None) -> int:
+    force_utf8_stdout_stderr()
     parser = argparse.ArgumentParser(prog="skillopt_sleep", description="SkillOpt-Sleep nightly self-evolution")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
