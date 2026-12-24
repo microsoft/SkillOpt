@@ -367,3 +367,32 @@ def test_resume_keeps_the_target_of_a_finished_tasks_linked_folder(task, monkeyp
 
     assert {r["id"]: r["hard"] for r in results} == {"T2": 1, TASK: 0}
     assert (completed / pred.name).exists()
+
+
+@pytest.mark.parametrize("mode", ["single", "multi", "react"])
+def test_adapter_resumes_missing_cases_before_reporting_accuracy(task, monkeypatch, mode):
+    from skillopt.envs.spreadsheetbench.adapter import SpreadsheetBenchAdapter
+    from skillopt.utils import compute_score
+
+    data_root, out_root, pred = task
+    completed = {"id": "T2", "hard": 1, "soft": 1.0}
+    path = pred.parents[2] / "results.jsonl"
+    path.write_text(json.dumps(completed) + "\n", encoding="utf-8")
+    calls = []
+
+    def wrong_answer(**kwargs):
+        calls.append(1)
+        return {"n_turns": 1, "code": "raise ValueError('wrong answer')", "raw": ""}
+
+    monkeypatch.setattr(codegen_agent, "run_single", wrong_answer)
+    monkeypatch.setattr(codegen_agent, "run_multi", wrong_answer)
+    monkeypatch.setattr(rollout, "run_react", wrong_answer)
+    adapter = SpreadsheetBenchAdapter(mode=mode, data_root=data_root, workers=1)
+    items = [dict(ITEM, id="T2"), dict(ITEM)]
+
+    for _ in range(2):
+        rows = adapter.rollout(items, "", out_root)
+        assert compute_score(rows) == (0.5, 0.5)
+        assert {r["id"]: r["hard"] for r in rows} == {"T2": 1, TASK: 0}
+        assert [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] == rows
+    assert len(calls) == 1
