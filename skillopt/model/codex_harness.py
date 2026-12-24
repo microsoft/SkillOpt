@@ -28,6 +28,7 @@ from skillopt.model.copilot_backend import (
     build_copilot_subprocess_env,
     parse_copilot_jsonl,
 )
+from skillopt.utils.json_utils import jsonl_lines
 
 ANSWER_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -279,8 +280,7 @@ def _build_cursor_trace_summary(raw: str, response: str) -> str:
     duration_ms = 0
     tool_calls = 0
     terminal_error = False
-    for line in (raw or "").splitlines():
-        line = line.strip()
+    for line in jsonl_lines(raw):
         if not line.startswith("{"):
             continue
         try:
@@ -1209,12 +1209,9 @@ def _run_claude_code_cli_chat_exec(
     if proc.returncode != 0:
         raise RuntimeError(stderr_text or f"Claude Code CLI exited with code {proc.returncode}")
     stream = []
-    for raw_line in (proc.stdout or "").splitlines():
-        raw_line = raw_line.strip()
-        if not raw_line:
-            continue
+    for line in jsonl_lines(proc.stdout):
         try:
-            stream.append(json.loads(raw_line))
+            stream.append(json.loads(line))
         except json.JSONDecodeError:
             continue
     result_event = None
@@ -1725,7 +1722,8 @@ def _sanitize_cursor_trace(
     sanitized: list[str] = []
     in_stderr = False
     omitted_stdout = False
-    for line in text.splitlines():
+    # Not splitlines(), for the reason given in jsonl_lines().
+    for line in text.removesuffix("\n").split("\n"):
         stripped = line.strip()
         if preserve_markers and stripped.startswith("===== CURSOR CLI ATTEMPT "):
             in_stderr = False
@@ -1763,8 +1761,7 @@ def _sanitize_cursor_trace(
 
 def _parse_cursor_terminal(raw: str) -> tuple[str, str]:
     terminal: dict[str, Any] | None = None
-    for line in (raw or "").splitlines():
-        line = line.strip()
+    for line in jsonl_lines(raw):
         if not line.startswith("{"):
             continue
         try:

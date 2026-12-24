@@ -1155,6 +1155,16 @@ def resolve_opencode_path(explicit: str = "") -> str:
     return os.path.abspath(candidate) if os.path.dirname(candidate) else candidate
 
 
+def _jsonl_lines(raw: str) -> List[str]:
+    """Return the non-blank lines of JSON Lines output, stripped.
+
+    Splits at newlines only. ``str.splitlines()`` also splits at U+0085, U+2028
+    and U+2029. JSON allows these unescaped in a string, so an event that
+    contains one would be cut in two.
+    """
+    return [line for raw_line in raw.split("\n") if (line := raw_line.strip())]
+
+
 def _parse_opencode_jsonl_events(raw: str, expected_tool_ids: Optional[set[str]] = None) -> Tuple[str, List[str], str]:
     """Extract final text and the IDs of validated, completed tool calls from OpenCode JSONL."""
     text_parts: List[str] = []
@@ -1163,10 +1173,7 @@ def _parse_opencode_jsonl_events(raw: str, expected_tool_ids: Optional[set[str]]
     saw_step_start = False
     needs_final_text = False
     known = {"reasoning", "step_finish", "step_start", "text", "tool_use"}
-    for raw_line in raw.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
+    for line in _jsonl_lines(raw):
         try:
             event = json.loads(line)
         except (ValueError, RecursionError):
@@ -2049,9 +2056,8 @@ class CopilotCliBackend(CliBackend):
         on a deeply nested payload.
         """
         parts: List[str] = []
-        for line in raw.splitlines():
-            line = line.strip()
-            if not line or not line.startswith("{"):
+        for line in _jsonl_lines(raw):
+            if not line.startswith("{"):
                 continue
             try:
                 obj = json.loads(line)
@@ -2250,7 +2256,7 @@ class CursorCliBackend(CliBackend):
     @staticmethod
     def _terminal_result(raw: str) -> Optional[Dict[str, Any]]:
         candidates = [raw.strip()] if raw.strip() else []
-        candidates.extend(line.strip() for line in raw.splitlines() if line.strip().startswith("{"))
+        candidates.extend(line for line in _jsonl_lines(raw) if line.startswith("{"))
         for candidate in reversed(candidates):
             try:
                 obj = json.loads(candidate)

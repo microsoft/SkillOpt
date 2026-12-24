@@ -37,6 +37,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
+from skillopt.utils.json_utils import jsonl_lines
+
 
 @dataclass(slots=True)
 class BatchSpec:
@@ -185,12 +187,7 @@ def _load_json_or_jsonl(path: str) -> list[dict]:
             return list(data.values())
         return [data]
 
-    items: list[dict] = []
-    for line in content.splitlines():
-        line = line.strip()
-        if line:
-            items.append(json.loads(line))
-    return items
+    return [json.loads(line) for line in jsonl_lines(content)]
 
 
 def _parse_split_ratio(text: str | list | tuple) -> tuple[int, int, int]:

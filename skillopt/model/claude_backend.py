@@ -20,6 +20,7 @@ from skillopt.model.common import (
     tracker,
     usage_from_claude_usage,
 )
+from skillopt.utils.json_utils import jsonl_lines
 
 CLAUDE_BIN = os.environ.get("CLAUDE_CLI_BIN", "claude")
 CLAUDE_PERMISSION_MODE = os.environ.get("CLAUDE_PERMISSION_MODE", "dontAsk")
@@ -281,12 +282,9 @@ def _run_claude_print(*, system: str, prompt: str, model: str, tools: list[dict[
             _check_claude_error(stderr_text, model)
             raise RuntimeError(stderr_text or f"Claude CLI exited with code {proc.returncode}")
         stream = []
-        for raw_line in (proc.stdout or "").splitlines():
-            raw_line = raw_line.strip()
-            if not raw_line:
-                continue
+        for line in jsonl_lines(proc.stdout):
             try:
-                stream.append(json.loads(raw_line))
+                stream.append(json.loads(line))
             except json.JSONDecodeError:
                 continue
         raw_text, result_event = _extract_result(stream)
