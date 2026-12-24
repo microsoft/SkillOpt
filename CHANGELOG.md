@@ -370,6 +370,10 @@ All notable changes to SkillOpt are documented here. This project adheres to
   entry matched the project, for example one scheduled under a symlinked path
   to the same directory, so the nightly job (with `--auto-adopt`, if set) kept
   running. The Windows branch already reported this as a failure (#526).
+- `skillopt-sleep schedule` and `unschedule --all` keep the other cron jobs when
+  the crontab is not valid UTF-8, for example when it has a comment in Latin-1.
+  Such a crontab was treated as empty, so every other job was deleted while the
+  command reported success (#590).
 - `insert_after` with a target that ends in a newline now inserts right
   after that line instead of after the next one, which could file the new
   text under the following heading or inside a protected region (#407).
