@@ -3106,11 +3106,12 @@ def adopt(
             explicit_target = getattr(cfg, "target_skill_path", None) or (
                 cfg.get("target_skill_path") if hasattr(cfg, "get") else None
             )
-            if explicit_target:
-                if hasattr(cfg, "managed_skill_path"):
-                    target_skill_path = cfg.managed_skill_path()
-                elif isinstance(explicit_target, str) and explicit_target.strip():
-                    target_skill_path = explicit_target
+            if hasattr(cfg, "managed_skill_path"):
+                # Also without an explicit target: the default skills directory
+                # may not exist yet, and skill_search_roots() leaves it out then.
+                target_skill_path = cfg.managed_skill_path()
+            elif isinstance(explicit_target, str) and explicit_target.strip():
+                target_skill_path = explicit_target
 
     caller_project = (
         os.path.abspath(os.path.expanduser(str(project_root)))
