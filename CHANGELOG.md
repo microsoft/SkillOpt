@@ -485,6 +485,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   scores (thanks @Phoenix0531-sudo, #126).
 - Improve Claude CLI behavior on Windows, including `.cmd` resolution and
   long-prompt handling (thanks @codeL1985, #98).
+- All CLI backends exchange UTF-8 with their CLI on Windows. Some calls used the ANSI
+  code page, so replies were garbled and could be staged as the new skill, and a
+  prompt with a character outside the code page never reached the CLI (#596).
 - Preserve the scheduler's established annealing contract while expanding its
   endpoint and sequence coverage (thanks @nankingjing, #123; follow-up #133).
 - Stop SearchQA `sub_em` from scoring an empty or article-only answer as a
