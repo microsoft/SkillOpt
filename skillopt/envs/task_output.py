@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 
@@ -52,3 +53,25 @@ def confined_legacy_task_output_dir(out_root: str, task_id: str) -> str:
     ) != os.path.realpath(predictions):
         raise ValueError(f"legacy task output escapes predictions: {destination!r}")
     return destination
+
+
+def resume_batch(
+    items: list[dict], results_path: str, *, encoding: str | None = None
+) -> tuple[list[dict], list[dict]]:
+    """Return saved results for the requested tasks and items still to run."""
+    if not os.path.exists(results_path):
+        return [], items
+    requested = {str(item["id"]) for item in items}
+    existing: list[dict] = []
+    done_ids: set[str] = set()
+    with open(results_path, encoding=encoding) as f:
+        for line in f:
+            try:
+                row = json.loads(line)
+                task_id = str(row["id"])
+            except (ValueError, KeyError, TypeError, RecursionError):
+                continue
+            if task_id in requested:
+                existing.append(row)
+                done_ids.add(task_id)
+    return existing, [item for item in items if str(item["id"]) not in done_ids]
