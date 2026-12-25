@@ -31,6 +31,35 @@ def normalize_label(text: str) -> str:
     return str(text).strip().strip("*").strip().lstrip("([").upper().rstrip(".):]")
 
 
+# Labels that are also English words, so an unmarked one may just start a sentence.
+_WORD_LABELS = {"A", "I"}
+_LABEL_FOLLOWUP_RE = re.compile(r"(?:is|because|since)\b|[-\u2013\u2014]", re.IGNORECASE)
+_SECOND_LABEL_RE = re.compile(r"(?:or|and)\s+(\S+)", re.IGNORECASE)
+
+
+def _leading_label(answer: str, choices: list[dict]) -> str:
+    """Return the label that ``answer`` starts with, as in ``(B) 3``, or ``""`` if there is none."""
+    first, rest = (answer.split(maxsplit=1) + ["", ""])[:2]
+    label = normalize_label(first)
+    texts = {
+        normalize_label(choice.get("label", "")): str(choice.get("text", "")).strip()
+        for choice in choices
+    }
+    if label not in texts:
+        return ""
+    if rest.rstrip(".").lower() == texts[label].rstrip(".").lower():
+        return label
+
+    # "A or B" does not commit to a choice.
+    second = _SECOND_LABEL_RE.match(rest)
+    if second and normalize_label(second.group(1)) in texts.keys() - {label}:
+        return ""
+    # "A finite group ..." and "I think ..." start with a word, not a label.
+    if label in _WORD_LABELS and first.isalpha() and not _LABEL_FOLLOWUP_RE.match(rest):
+        return ""
+    return label
+
+
 def parse_choice_label(prediction_text: str, choices: list[dict]) -> str:
     answer = _unbox(extract_answer(prediction_text))
     label = normalize_label(answer)
@@ -45,10 +74,7 @@ def parse_choice_label(prediction_text: str, choices: list[dict]) -> str:
         if choice_text and choice_text.lower() == answer_lower:
             return choice_label
 
-    first_token = normalize_label(answer.split()[0]) if answer.split() else ""
-    if first_token in valid_labels:
-        return first_token
-    return label
+    return _leading_label(answer, choices) or label
 
 
 def evaluate(prediction_text: str, correct_choice: dict, choices: list[dict]) -> dict:

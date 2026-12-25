@@ -154,6 +154,10 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- **LiveMathematicianBench answers that start with the word "A"**: an answer such as
+  `A finite group ...` or `A contradiction, so the answer is B` was scored as choice A.
+  A bare `A` or `I` is now read as a label only when the rest of the answer fits one,
+  and an answer that names two choices (`A or B`) is no longer scored as the first (#608).
 - Chat backends that use the Responses API now send multimodal user content
   as input parts. Text parts become `input_text` and image parts become
   `input_image`, instead of the Python repr of the parts list.
