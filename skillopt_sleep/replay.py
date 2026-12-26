@@ -10,6 +10,8 @@ self-reported tool call.
 """
 from __future__ import annotations
 
+import os
+from concurrent.futures import ThreadPoolExecutor
 from typing import List, Tuple
 
 from skillopt_sleep.backend import Backend, call_attempt_with_tools
@@ -70,6 +72,10 @@ def replay_one(backend: Backend, task: TaskRecord, skill: str, memory: str,
             tokens = (len(skill) + len(memory) + len(task.intent) + len(response)) // 4
 
     # rule judges may need the detected tool calls; score locally when possible
+    judge_t0 = time.time()
+    judge_tokens = 0
+    judge_requests = 0
+    judge_model = ""
     if task.reference_kind == "rule" and task.judge:
         from skillopt_sleep.judges import score_rule_judge_with_feedback
         # Tool tasks went through attempt_with_tools, which measured the calls
@@ -78,11 +84,60 @@ def replay_one(backend: Backend, task: TaskRecord, skill: str, memory: str,
         hard, soft, rationale, optimizer_feedback = score_rule_judge_with_feedback(
             task.judge, response, tools_called, verified_tools=bool(tools)
         )
+        judge_latency_ms = (time.time() - judge_t0) * 1000.0
+        judge_model = "rule"
     else:
+        has_dual = hasattr(backend, "target") and hasattr(backend, "optimizer")
+        if has_dual and task.reference_kind in {"rule", "exact"}:
+            eval_backend = backend.target
+        elif has_dual:
+            eval_backend = backend.optimizer
+        else:
+            eval_backend = backend
+
+        reset_fn = getattr(eval_backend, "reset_call_delta", None)
+        if reset_fn is not None:
+            reset_fn()
+        eval_token_delta_fn = getattr(eval_backend, "token_delta", None)
+        eval_call_delta_fn = getattr(eval_backend, "call_delta", None)
+        tokens_before_judge = (
+            None if eval_token_delta_fn is not None else eval_backend.tokens_used()
+        )
+
         hard, soft, rationale = backend.judge(task, response)
+        judge_latency_ms = (time.time() - judge_t0) * 1000.0
         # Backend judge rationales are audit evidence and may contain provider
         # or grader implementation details. Keep the optimizer channel generic
         # for non-rule judges unless a future typed safe-feedback API exists.
+
+        if eval_call_delta_fn is not None:
+            judge_requests = int(eval_call_delta_fn())
+            judge_tokens = (
+                int(eval_token_delta_fn()) if eval_token_delta_fn is not None else 0
+            )
+            used_model_fn = getattr(eval_backend, "used_model_in_call", None)
+            used_model = (
+                used_model_fn() if used_model_fn is not None else (judge_requests > 0)
+            )
+        else:
+            if eval_token_delta_fn is not None:
+                judge_tokens = int(eval_token_delta_fn())
+            else:
+                judge_tokens = max(
+                    0, eval_backend.tokens_used() - (tokens_before_judge or 0)
+                )
+            used_model = judge_tokens > 0
+            judge_requests = 1 if used_model else 0
+
+        if not used_model:
+            judge_model = "local"
+        else:
+            judge_model = (
+                getattr(eval_backend, "judge_model_name", "")
+                or getattr(backend, "judge_model_name", "")
+                or getattr(eval_backend, "model", "")
+                or getattr(eval_backend, "name", "")
+            )
         optimizer_feedback = (
             "The response did not satisfy the task's evaluation criteria."
             if hard < 1.0
@@ -99,7 +154,11 @@ def replay_one(backend: Backend, task: TaskRecord, skill: str, memory: str,
                reference_kind=task.reference_kind, sample_id=sample_id,
                hard=float(hard), soft=float(soft), why=rationale or "",
                response_head=(response or "")[:400], tools_called=tools_called,
-               tokens=int(tokens), latency_ms=round(latency_ms, 1))
+               tokens=int(tokens), latency_ms=round(latency_ms, 1),
+               judge_latency_ms=round(judge_latency_ms, 1),
+               judge_tokens=int(judge_tokens),
+               judge_requests=int(judge_requests),
+               judge_model=str(judge_model))
 
     return ReplayResult(
         id=task.id,
@@ -112,12 +171,12 @@ def replay_one(backend: Backend, task: TaskRecord, skill: str, memory: str,
         tools_called=tools_called,
         tokens=int(tokens),
         latency_ms=round(latency_ms, 1),
+        judge_latency_ms=round(judge_latency_ms, 1),
+        judge_tokens=int(judge_tokens),
+        judge_requests=int(judge_requests),
+        judge_model=str(judge_model),
         optimizer_feedback=(optimizer_feedback if hard < 1.0 else ""),
     )
-
-
-import os
-from concurrent.futures import ThreadPoolExecutor
 
 
 def replay_batch(

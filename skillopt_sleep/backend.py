@@ -158,6 +158,11 @@ class Backend:
     def tokens_used(self) -> int:
         return 0
 
+    @property
+    def judge_model_name(self) -> str:
+        """Model identity used when this backend acts as an evaluator/judge."""
+        return getattr(self, "model", "") or getattr(self, "name", "")
+
 
 # ── Shared scoring helpers ────────────────────────────────────────────────────
 
@@ -475,6 +480,12 @@ class CliBackend(Backend):
         no-call / early-return path leaves the delta at 0.
         """
         self._thread_local.delta = 0
+        self._thread_local.calls = 0
+        self._thread_local.used_model = False
+
+    def reset_call_delta(self) -> None:
+        """Reset per-thread call-local token and request counters before a call."""
+        self._reset_call_delta()
 
     def _cached_call(self, key: str, prompt: str, *, max_tokens: int = 1024) -> str:
         kind = key.split(":", 1)[0]
@@ -484,6 +495,7 @@ class CliBackend(Backend):
         if cached is not None:
             # cover: later cache hit must not report the previous call's delta.
             self._reset_call_delta()
+            self._thread_local.used_model = True
             # cache hits log key-only (the full text is on the original miss event)
             if ev is not None:
                 ev.log("replay", "model_call", kind=kind, cache_hit=True, key=key,
@@ -494,6 +506,8 @@ class CliBackend(Backend):
         # over the same backend overlap; a concurrent miss may duplicate a call,
         # but _cache/_tokens reads+writes below are atomic.
         self._thread_local.charged_in_call = False
+        self._thread_local.used_model = True
+        self._thread_local.calls = getattr(self._thread_local, "calls", 0) + 1
         out = self._call(prompt, max_tokens=max_tokens)
         # Charge every real call's tokens once, in one place. A backend that can
         # report provider usage records it itself (accumulated, exact) and flips
@@ -729,6 +743,14 @@ class CliBackend(Backend):
     def token_delta(self) -> int:
         """Token cost of the most recent call on THIS thread (call-local)."""
         return getattr(self._thread_local, "delta", 0)
+
+    def call_delta(self) -> int:
+        """Real (non-cached) model call count on THIS thread (call-local)."""
+        return getattr(self._thread_local, "calls", 0)
+
+    def used_model_in_call(self) -> bool:
+        """Whether the most recent call on THIS thread used a model (miss or hit)."""
+        return bool(getattr(self._thread_local, "used_model", False))
 
 
 # ── Pi CLI backend ────────────────────────────────────────────────
@@ -2493,6 +2515,14 @@ class DualBackend(Backend):
         # cost is not silently replaced by a text-length estimate. The snapshot is
         # shared instance state, so this branch is sequential-only - see __init__.
         return max(0, self.target.tokens_used() - getattr(self, "_target_tokens_before", 0))
+
+    @property
+    def judge_model_name(self) -> str:
+        return (
+            getattr(self.optimizer, "judge_model_name", "")
+            or getattr(self.optimizer, "model", "")
+            or getattr(self.optimizer, "name", "")
+        )
 
 
 # ── Azure OpenAI backend (gpt-5.x via managed identity) ───────────────────────
