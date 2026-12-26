@@ -159,7 +159,7 @@ Notes:
 ```yaml
 evaluation:
   use_gate: true                 # Validation gating (accept/reject updates)
-  gate_metric: hard              # hard | soft | mixed
+  gate_metric: hard              # hard | soft | mixed | named
   gate_mixed_weight: 0.5         # Soft-score weight when metric=mixed
   use_semantic_density: false    # Optional instruction-density bonus
   eval_test: true                # Run test evaluation after training
@@ -168,6 +168,67 @@ evaluation:
 The default and paper-style setting is `use_gate: true`. Setting it to `false`
 still records selection scores but force-accepts every candidate, so it changes
 the optimization semantics and should be reported explicitly.
+
+#### Named validation objectives
+
+Set `evaluation.gate_metric: named` to select on several rollout measurements.
+For example, an adapter that reports the target-model price in USD can combine
+correctness and cost as follows.
+
+```yaml
+evaluation:
+  gate_metric: named
+  objective:
+    missing: retain
+    metrics:
+      hard: {direction: maximize, min: 0, max: 1, weight: 8, unit: fraction}
+      cost_usd: {direction: minimize, min: 0, max: 0.025, weight: 2, unit: USD}
+```
+
+A correct $0.005 attempt scores 0.96 in this example. SkillOpt clips each
+observed value to its configured bounds, scales it linearly to [0, 1], and
+reverses the scale for `minimize`. It averages repeats within each task, gives
+each task equal weight, and takes the weighted mean of the components. The
+bounds define the scale; a result outside the bounds saturates. Weights are
+positive and relative. This objective permits trade-offs between criteria.
+Selection uses validation rows. Holdout evaluation reports the same components.
+
+Rollouts can return a row such as
+`{"id":"t1-run1","task_id":"t1","repeat":1,"hard":1,"soft":1.0,"metrics":{"cost_usd":0.005}}`.
+Each attempt needs a unique `id`. Use a shared `task_id` for repeats of the same
+task; otherwise the row ID identifies the task. Existing numeric row fields
+such as SpreadsheetBench's `n_turns` also work. For custom names, a value in
+`metrics` takes precedence, including an explicit null. `hard` and `soft`
+are read from their usual top-level fields.
+
+Report unknown prices as null or omit the field. A quoted zero is a measurement.
+With `missing: retain` (default), incomplete coverage on either side keeps the
+incumbent. With `missing: error`, incomplete measurements stop the run. Both
+modes reject malformed or non-finite values. Component reports include the
+number of observations, coverage, raw task-balanced means and normalized means.
+Partial means describe the observed data; an incomplete objective has a null
+aggregate. Resume requires the original objective; use a new output directory
+to compare different weights, replace the dataset in place, or change the external
+runner or its measurement settings. If the existing semantic density bonus is enabled,
+the report records the weighted score and text-based bonus separately. An
+incomplete objective remains unscorable even when a bonus is enabled.
+
+Inspect `history.json` for each selection decision and `summary.json` for
+the baseline and best skill's component reports. The trainer uses
+`selection_objective.json` to restore comparable measurements on resume.
+
+For an example using fields already produced by a built-in environment, run:
+
+```bash
+skillopt-train --config configs/spreadsheetbench/named-objective.yaml
+skillopt-eval --config configs/spreadsheetbench/named-objective.yaml --skill path/to/best_skill.md --split valid_unseen
+```
+
+The example uses the normal SpreadsheetBench dataset and model setup.
+Override a single weight with
+`--cfg-options evaluation.objective.metrics.n_turns.weight=2`.
+Standalone evaluation writes the resolved `objective` and `objective_result`
+to `eval_summary.json`.
 
 ### Environment (Data)
 

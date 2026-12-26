@@ -171,6 +171,7 @@ _FLATTEN_MAP: dict[str, str] = {
     "optimizer.skill_aware_consolidate_threshold": "skill_aware_consolidate_threshold",
     "evaluation.use_gate": "use_gate",
     "evaluation.gate_metric": "gate_metric",
+    "evaluation.objective": "objective",
     "evaluation.gate_mixed_weight": "gate_mixed_weight",
     "evaluation.use_semantic_density": "use_semantic_density",
     "evaluation.semantic_density_weight": "semantic_density_weight",
@@ -258,6 +259,14 @@ def _drop_base_keys_overridden_by_layer(base: dict, override: dict) -> None:
             # it would delete the whole section instead of one key.
             continue
         if flat_key in override or _nested_key_present(override, dotted):
+            # Preserve nested metric definitions when an inherited objective
+            # overrides only a weight, including across flat/structured YAML.
+            if flat_key == "objective":
+                previous = (base.get("evaluation") or {}).get("objective", base.get("objective"))
+                if isinstance(previous, dict):
+                    target = override if flat_key in override else override["evaluation"]
+                    if isinstance(target[flat_key], dict):
+                        target[flat_key] = _deep_merge(previous, target[flat_key])
             base.pop(flat_key, None)
             _remove_nested_key(base, dotted)
 
@@ -382,7 +391,22 @@ def apply_overrides(cfg: dict, overrides: list[str]) -> None:
         key, val_str = item.split("=", 1)
         val = _cast_value(val_str)
 
-        if "." in key:
+        if key.startswith(("evaluation.objective.", "objective.")):
+            fields = key.removeprefix("evaluation.").split(".")
+            if not all(fields):
+                raise ValueError(f"Empty objective field in override: {key!r}")
+            if structured:
+                section_cfg = cfg.setdefault("evaluation", {})
+                if "objective" in cfg and "objective" not in section_cfg:
+                    section_cfg["objective"] = cfg.pop("objective")
+            else:
+                section_cfg = cfg
+            for field in fields[:-1]:
+                section_cfg = section_cfg.setdefault(field, {})
+                if not isinstance(section_cfg, dict):
+                    raise ValueError(f"Cannot override a field of a scalar: {key!r}")
+            section_cfg[fields[-1]] = val
+        elif "." in key:
             section, subkey = key.split(".", 1)
             if section == "model":
                 subkey = _CODEX_ALIAS_TO_CANONICAL.get(subkey, subkey)
