@@ -1,13 +1,15 @@
 """Execute LLM-generated Python code against an input xlsx to produce an output xlsx."""
 from __future__ import annotations
 
+import ast
+import io
 import os
 import re
 import subprocess
 import sys
 import tempfile
 import textwrap
-
+import tokenize
 
 RUNNER_TEMPLATE = textwrap.dedent(
     """
@@ -22,11 +24,9 @@ RUNNER_TEMPLATE = textwrap.dedent(
     """
 )
 
-# Regex to strip user-defined INPUT_PATH / OUTPUT_PATH assignments,
-# since the runner template injects the correct values.
-_PATH_ASSIGN_RE = re.compile(
-    r'^\s*(INPUT_PATH|OUTPUT_PATH)\s*=\s*.+$', re.MULTILINE
-)
+# Variable names injected by the runner template; user assignments to these are stripped.
+_PATH_VAR_NAMES = frozenset({"INPUT_PATH", "OUTPUT_PATH"})
+_LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
 
 _GENERATED_CODE_ENV_PASSTHROUGH = (
     # Preserve interpreter/import behavior without inheriting API/cloud keys.
@@ -49,9 +49,122 @@ _GENERATED_CODE_ENV_PASSTHROUGH = (
 )
 
 
+def _is_path_name(node: ast.expr) -> bool:
+    return isinstance(node, ast.Name) and node.id in _PATH_VAR_NAMES
+
+
+def _is_removable_path_stmt(stmt: ast.stmt) -> bool:
+    if isinstance(stmt, ast.Assign):
+        return bool(stmt.targets) and all(_is_path_name(target) for target in stmt.targets)
+    if isinstance(stmt, ast.AnnAssign):
+        return stmt.value is not None and _is_path_name(stmt.target)
+    return False
+
+
+def _iter_suites(node: ast.AST):
+    if isinstance(node, ast.Module):
+        return
+    for attr in ("body", "orelse", "finalbody"):
+        suite = getattr(node, attr, None)
+        if isinstance(suite, list) and suite:
+            yield suite
+    for handler in getattr(node, "handlers", ()):
+        if isinstance(handler.body, list) and handler.body:
+            yield handler.body
+    for case in getattr(node, "cases", ()):
+        if isinstance(case.body, list) and case.body:
+            yield case.body
+
+
+def _node_span(node: ast.AST, line_starts: list[int]) -> tuple[int, int]:
+    start = line_starts[node.lineno - 1] + node.col_offset
+    end = line_starts[node.end_lineno - 1] + node.end_col_offset
+    return start, end
+
+
+def _find_eq_after(code: str, line_starts: list[int], min_byte_offset: int) -> int:
+    for tok in tokenize.generate_tokens(io.StringIO(code).readline):
+        if tok.type == tokenize.OP and tok.string == "=":
+            byte_offset = line_starts[tok.start[0] - 1] + len(tok.line[: tok.start[1]].encode("utf-8"))
+            if byte_offset >= min_byte_offset:
+                return byte_offset
+    raise ValueError("assignment operator not found")
+
+
+def _ends_with_unescaped_backslash(line: str) -> bool:
+    stripped = line.rstrip("\r\n")
+    return (len(stripped) - len(stripped.rstrip("\\"))) % 2 == 1
+
+
 def _strip_path_assignments(code: str) -> str:
-    """Remove INPUT_PATH/OUTPUT_PATH assignments from user code."""
-    return _PATH_ASSIGN_RE.sub("", code)
+    """Remove INPUT_PATH/OUTPUT_PATH assignments from user code without corrupting syntax."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return code
+
+    lines = _LINE_RE.findall(code)
+    if not lines:
+        return code
+
+    raw = code.encode("utf-8")
+    line_starts: list[int] = []
+    line_ends: list[int] = []
+    offset = 0
+    for line in lines:
+        line_starts.append(offset)
+        offset += len(line.encode("utf-8"))
+        line_ends.append(offset)
+
+    removed_ids: set[int] = set()
+    need_pass_ids: set[int] = set()
+    edits: list[tuple[int, int, bytes]] = []
+
+    for node in ast.walk(tree):
+        if _is_removable_path_stmt(node):
+            removed_ids.add(id(node))
+
+    for node in ast.walk(tree):
+        for suite in _iter_suites(node):
+            if all(id(stmt) in removed_ids for stmt in suite):
+                need_pass_ids.add(id(suite[0]))
+
+    for node in ast.walk(tree):
+        if id(node) in removed_ids:
+            start, end = _node_span(node, line_starts)
+            line_start = line_starts[node.lineno - 1]
+            end_line_end = line_ends[node.end_lineno - 1]
+            prefix = raw[line_start:start]
+            suffix = raw[end:end_line_end].rstrip(b"\r\n").lstrip(b" \t")
+            is_full_line = prefix.strip(b" \t") == b"" and (suffix == b"" or suffix.startswith(b"#"))
+            prev_continues = node.lineno > 1 and _ends_with_unescaped_backslash(lines[node.lineno - 2])
+            if id(node) in need_pass_ids or not is_full_line or prev_continues:
+                edits.append((start, end, b"pass"))
+            else:
+                edits.append((line_start, end_line_end, b""))
+        elif isinstance(node, ast.Assign):
+            kept = [target for target in node.targets if not _is_path_name(target)]
+            if len(kept) < len(node.targets):
+                start, end = _node_span(node, line_starts)
+                _, last_target_end = _node_span(node.targets[-1], line_starts)
+                rhs_eq = _find_eq_after(code, line_starts, last_target_end)
+                kept_src = b" = ".join(
+                    raw[t_start:t_end] for t_start, t_end in (_node_span(t, line_starts) for t in kept)
+                )
+                edits.append((start, end, kept_src + b" =" + raw[rhs_eq + 1 : end]))
+
+    if not edits:
+        return code
+
+    edits.sort(key=lambda item: item[0])
+    chunks: list[bytes] = []
+    cursor = 0
+    for start, end, replacement in edits:
+        chunks.append(raw[cursor:start])
+        chunks.append(replacement)
+        cursor = end
+    chunks.append(raw[cursor:])
+    return b"".join(chunks).decode("utf-8")
 
 
 def generated_code_env(work_dir: str, temp_dir: str) -> dict[str, str]:
