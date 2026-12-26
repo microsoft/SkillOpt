@@ -25,6 +25,9 @@ from collections import defaultdict
 from skillopt.datasets.base import BatchSpec
 from skillopt.envs.base import EnvAdapter
 from skillopt.evaluation.gate import GateResult, evaluate_gate, select_gate_score
+from skillopt.evaluation.rollout_cache import RolloutCache, build_rollout_cache_key
+from skillopt.evaluation.sequential_validation import run_sequential_validation
+from skillopt.evaluation.test_suites import plan_test_suites, run_test_suites
 from skillopt.gradient.aggregate import merge_patches
 from skillopt.model import (
     chat_optimizer,
@@ -46,6 +49,7 @@ from skillopt.model import (
     set_target_deployment,
 )
 from skillopt.model.common import default_model_for_backend, normalize_backend_name
+from skillopt.model.request_budget import configure_request_budget
 from skillopt.optimizer.appendix import (
     _strip_all_appendix_fields,
     append_to_appendix_field,
@@ -738,6 +742,10 @@ class ReflACTTrainer:
         adapter = self.adapter
         out_root = cfg["out_root"]
         os.makedirs(out_root, exist_ok=True)
+        eval_cache = RolloutCache(
+            cfg.get("eval_cache_dir") or os.path.join(out_root, "eval_cache"),
+            enabled=cfg.get("eval_cache", True) is not False,
+        )
 
         # Backends must be visible during adapter setup.  SpreadsheetBench, for
         # example, validates its mode against the configured target backend.
@@ -750,6 +758,7 @@ class ReflACTTrainer:
         set_optimizer_backend(optimizer_backend)
         set_target_backend(target_backend)
         configure_codex_exec_from_config(cfg)
+        configure_request_budget(int(cfg.get("max_concurrent_requests", 0) or 0))
 
         # ── Adapter setup (one-time init) ────────────────────────────
         adapter.setup(cfg)
@@ -759,16 +768,72 @@ class ReflACTTrainer:
             env_manager = adapter.build_env_from_batch(batch, out_root=out_root)
             return env_manager, batch.batch_size, batch.seed
 
-        def _build_eval_env(split: str, env_num: int, seed: int):
-            if dataloader is None:
-                env_manager = adapter.build_eval_env(
-                    env_num=env_num,
-                    split=split,
-                    seed=seed,
-                    out_root=out_root,
+        def _run_eval_batch(
+            batch: BatchSpec,
+            skill_content: str,
+            out_dir: str,
+        ) -> list[dict]:
+            items = batch.payload if isinstance(batch.payload, list) else None
+            cache_key = (
+                build_rollout_cache_key(
+                    adapter_name=f"{type(adapter).__module__}.{type(adapter).__qualname__}",
+                    split=batch.split,
+                    items=items,
+                    skill_content=skill_content,
+                    config=cfg,
                 )
-                actual_n = len(env_manager) if hasattr(env_manager, "__len__") else env_num
-                return env_manager, actual_n
+                if items is not None
+                else None
+            )
+
+            def load_with_batch() -> list[dict]:
+                env_manager = adapter.build_env_from_batch(batch, out_root=out_root)
+                return adapter.rollout(env_manager, skill_content, out_dir)
+
+            return eval_cache.run(cache_key, load_with_batch)
+
+        def _run_eval_items(
+            split: str,
+            items: list[dict],
+            seed: int,
+            skill_content: str,
+            out_dir: str,
+        ) -> list[dict]:
+            batch = BatchSpec(
+                phase="eval",
+                split=split,
+                seed=seed,
+                batch_size=len(items),
+                payload=items,
+            )
+            return _run_eval_batch(batch, skill_content, out_dir)
+
+        def _run_eval_rollout(
+            split: str,
+            env_num: int,
+            seed: int,
+            skill_content: str,
+            out_dir: str,
+        ) -> tuple[list[dict], int]:
+            if dataloader is None:
+                actual_n = env_num
+
+                def load_without_batch() -> list[dict]:
+                    nonlocal actual_n
+                    env_manager = adapter.build_eval_env(
+                        env_num=env_num,
+                        split=split,
+                        seed=seed,
+                        out_root=out_root,
+                    )
+                    actual_n = (
+                        len(env_manager)
+                        if hasattr(env_manager, "__len__")
+                        else env_num
+                    )
+                    return adapter.rollout(env_manager, skill_content, out_dir)
+
+                return load_without_batch(), actual_n
 
             batch = dataloader.build_eval_batch(
                 env_num=env_num,
@@ -776,8 +841,7 @@ class ReflACTTrainer:
                 seed=seed,
                 out_root=out_root,
             )
-            env_manager = adapter.build_env_from_batch(batch, out_root=out_root)
-            return env_manager, batch.batch_size
+            return _run_eval_batch(batch, skill_content, out_dir), batch.batch_size
 
         # ── Configure models ─────────────────────────────────────────────
         configure_azure_openai(
@@ -1135,6 +1199,19 @@ class ReflACTTrainer:
                 f"got {gate_metric!r}"
             )
         gate_mixed_weight = float(cfg.get("gate_mixed_weight", 0.5))
+        sequential_validation_enabled = bool(cfg.get("sequential_validation", False))
+        sequential_probe_fraction = float(
+            cfg.get("sequential_probe_fraction", 0.2)
+        )
+        sequential_min_items = int(cfg.get("sequential_min_items", 20))
+        sequential_confidence = float(cfg.get("sequential_confidence", 0.95))
+        if sequential_validation_enabled:
+            if not 0.0 < sequential_probe_fraction <= 1.0:
+                raise ValueError("evaluation.sequential_probe_fraction must be in (0, 1]")
+            if sequential_min_items < 1:
+                raise ValueError("evaluation.sequential_min_items must be positive")
+            if not 0.0 < sequential_confidence < 1.0:
+                raise ValueError("evaluation.sequential_confidence must be between 0 and 1")
         use_semantic_density = bool(cfg.get("use_semantic_density", False))
         semantic_density_weight = float(cfg.get("semantic_density_weight", 0.05))
         leading_words_raw = cfg.get("leading_words", None)
@@ -1183,14 +1260,15 @@ class ReflACTTrainer:
             print(f"\n{'='*60}")
             print("  BASELINE — evaluate initial skill on Selection set (valid_seen)")
             print(f"{'='*60}")
-            sel_env, sel_n = _build_eval_env(
-                split="valid_seen",
-                env_num=cfg["sel_env_num"],
-                seed=seed,
+            baseline_dir = os.path.join(out_root, "selection_eval_baseline")
+            baseline_results, sel_n = _run_eval_rollout(
+                "valid_seen",
+                cfg["sel_env_num"],
+                seed,
+                skill_init,
+                baseline_dir,
             )
             print(f"  Selection items: {sel_n}")
-            baseline_dir = os.path.join(out_root, "selection_eval_baseline")
-            baseline_results = adapter.rollout(sel_env, skill_init, baseline_dir)
             baseline_hard, baseline_soft = compute_score(baseline_results)
             current_score = select_gate_score(
                 baseline_hard, baseline_soft, gate_metric, gate_mixed_weight,
@@ -1646,14 +1724,81 @@ class ReflACTTrainer:
                         f"cache hit {cand_hash}: hard={cand_hard:.4f}"
                     )
                 else:
-                    sel_env, sel_n = _build_eval_env(
-                        split="valid_seen",
-                        env_num=cfg["sel_env_num"],
-                        seed=seed,
-                    )
-                    print(f"    [6/6 EVALUATE] selection items={sel_n}")
-                    sel_eval_dir = os.path.join(step_dir, "selection_eval")
-                    sel_results = adapter.rollout(sel_env, candidate_skill, sel_eval_dir)
+                    sequential_outcome = None
+                    if sequential_validation_enabled and use_gate and dataloader is not None:
+                        eval_batch = dataloader.build_eval_batch(
+                            env_num=cfg["sel_env_num"],
+                            split="valid_seen",
+                            seed=seed,
+                            out_root=out_root,
+                        )
+                        eval_items = (
+                            eval_batch.payload
+                            if isinstance(eval_batch.payload, list)
+                            else None
+                        )
+                        if eval_items:
+                            def evaluate_probe(
+                                subset: list[dict],
+                                phase: str,
+                            ) -> list[dict]:
+                                return _run_eval_items(
+                                    "valid_seen",
+                                    subset,
+                                    seed,
+                                    candidate_skill,
+                                    os.path.join(step_dir, f"selection_eval_{phase}"),
+                                )
+
+                            sequential_outcome = run_sequential_validation(
+                                eval_items,
+                                seed=seed,
+                                probe_fraction=sequential_probe_fraction,
+                                min_probe_items=sequential_min_items,
+                                confidence=sequential_confidence,
+                                current_score=current_score,
+                                gate_metric=gate_metric,
+                                mixed_weight=gate_mixed_weight,
+                                score_results=compute_score,
+                                evaluate_items=evaluate_probe,
+                                score_kwargs={
+                                    "skill_content": candidate_skill,
+                                    "use_semantic_density": use_semantic_density,
+                                    "semantic_density_weight": semantic_density_weight,
+                                    "leading_words": leading_words,
+                                },
+                            )
+                            sel_results = sequential_outcome.results
+                            sel_n = len(eval_items)
+                            step_rec["sequential_validation"] = {
+                                "enabled": True,
+                                "early_rejected": sequential_outcome.early_rejected,
+                                "probe_size": sequential_outcome.probe_size,
+                                "evaluated_items": sequential_outcome.evaluated_items,
+                                "full_items": sel_n,
+                                "probe_hard": round(sequential_outcome.probe_hard, 6),
+                                "probe_soft": round(sequential_outcome.probe_soft, 6),
+                                "probe_upper_bound": round(
+                                    sequential_outcome.probe_upper_bound, 6
+                                ),
+                            }
+                            print(
+                                f"    [6/6 EVALUATE] sequential "
+                                f"probe={sequential_outcome.probe_size} "
+                                f"evaluated={sequential_outcome.evaluated_items}/{sel_n} "
+                                f"early_rejected={sequential_outcome.early_rejected}"
+                            )
+
+                    if sequential_outcome is None:
+                        sel_eval_dir = os.path.join(step_dir, "selection_eval")
+                        sel_results, sel_n = _run_eval_rollout(
+                            "valid_seen",
+                            cfg["sel_env_num"],
+                            seed,
+                            candidate_skill,
+                            sel_eval_dir,
+                        )
+                        print(f"    [6/6 EVALUATE] selection items={sel_n}")
                     cand_hard, cand_soft = compute_score(sel_results)
                     sel_cache[cand_hash] = (cand_hard, cand_soft)
 
@@ -2056,18 +2201,17 @@ class ReflACTTrainer:
                                     f"hard={slow_sel_hard:.4f}"
                                 )
                             else:
-                                sel_env, sel_n = _build_eval_env(
-                                    split="valid_seen",
-                                    env_num=cfg["sel_env_num"],
-                                    seed=seed,
-                                )
-                                print(f"    [slow gate] selection items={sel_n}")
                                 slow_eval_dir = os.path.join(
                                     slow_dir, "selection_eval",
                                 )
-                                slow_eval_results = adapter.rollout(
-                                    sel_env, slow_candidate, slow_eval_dir,
+                                slow_eval_results, sel_n = _run_eval_rollout(
+                                    "valid_seen",
+                                    cfg["sel_env_num"],
+                                    seed,
+                                    slow_candidate,
+                                    slow_eval_dir,
                                 )
+                                print(f"    [slow gate] selection items={sel_n}")
                                 slow_sel_hard, slow_sel_soft = compute_score(
                                     slow_eval_results
                                 )
@@ -2158,20 +2302,19 @@ class ReflACTTrainer:
                                     f"hard={slow_sel_hard:.4f}"
                                 )
                             else:
-                                sel_env, sel_n = _build_eval_env(
-                                    split="valid_seen",
-                                    env_num=cfg["sel_env_num"],
-                                    seed=seed,
+                                slow_eval_dir = os.path.join(
+                                    slow_dir, "selection_eval_injected",
+                                )
+                                slow_eval_results, sel_n = _run_eval_rollout(
+                                    "valid_seen",
+                                    cfg["sel_env_num"],
+                                    seed,
+                                    current_skill,
+                                    slow_eval_dir,
                                 )
                                 print(
                                     f"    [slow update] re-measuring injected "
                                     f"skill, selection items={sel_n}"
-                                )
-                                slow_eval_dir = os.path.join(
-                                    slow_dir, "selection_eval_injected",
-                                )
-                                slow_eval_results = adapter.rollout(
-                                    sel_env, current_skill, slow_eval_dir,
                                 )
                                 slow_sel_hard, slow_sel_soft = compute_score(
                                     slow_eval_results
@@ -2381,13 +2524,14 @@ class ReflACTTrainer:
                         f"final_selection_hard={final_selection_hard:.4f} (reused)"
                     )
                 else:
-                    fval_env, fval_n = _build_eval_env(
-                        split="valid_seen",
-                        env_num=cfg["sel_env_num"],
-                        seed=seed,
-                    )
                     fval_dir = os.path.join(out_root, "final_selection_eval")
-                    fval_results = adapter.rollout(fval_env, current_skill, fval_dir)
+                    fval_results, fval_n = _run_eval_rollout(
+                        "valid_seen",
+                        cfg["sel_env_num"],
+                        seed,
+                        current_skill,
+                        fval_dir,
+                    )
                     final_selection_hard, final_selection_soft = compute_score(fval_results)
                     sel_cache[skill_hash(current_skill)] = (final_selection_hard, final_selection_soft)
                     final_gate_score = select_gate_score(
@@ -2426,19 +2570,77 @@ class ReflACTTrainer:
                 final_selection_soft = None
                 print(f"\n  [final skill val FAILED: {_e!r}]")
 
+            parallel_test_suites = bool(cfg.get("parallel_test_suites", False))
+            test_suite_workers = max(1, int(cfg.get("test_suite_workers", 3)))
+            test_suite_results = None
+            if parallel_test_suites:
+                test_plan = plan_test_suites(
+                    skill_init=skill_init,
+                    best_skill=best_skill,
+                    current_skill=current_skill,
+                    out_root=out_root,
+                )
+
+                def execute_test_suite(spec) -> dict:
+                    try:
+                        rows, n_items = _run_eval_rollout(
+                            "valid_unseen",
+                            cfg["test_env_num"],
+                            seed,
+                            spec.skill_content,
+                            spec.out_dir,
+                        )
+                        return {
+                            "rows": rows,
+                            "n_items": n_items,
+                            "error": None,
+                        }
+                    except Exception as exc:  # noqa: BLE001
+                        if spec.name == "final":
+                            return {
+                                "rows": [],
+                                "n_items": 0,
+                                "error": exc,
+                            }
+                        raise
+
+                t_test_suites = time.time()
+                raw_suite_results = run_test_suites(
+                    test_plan.specs,
+                    execute_test_suite,
+                    workers=min(test_suite_workers, len(test_plan.specs)),
+                )
+                test_suite_results = {
+                    name: raw_suite_results[
+                        test_plan.aliases.get(name, name)
+                    ]
+                    for name in ("baseline", "best", "final")
+                }
+                print(
+                    f"\n  [final tests] workers={test_suite_workers} "
+                    f"wall={time.time() - t_test_suites:.1f}s "
+                    f"scheduled={len(test_plan.specs)}"
+                )
+
             # Baseline: S_0 on test set (valid_unseen)
             print(f"\n{'='*60}")
             print("  BASELINE TEST — evaluate initial skill on Test set (valid_unseen)")
             print(f"{'='*60}")
-            test_env, test_n = _build_eval_env(
-                split="valid_unseen",
-                env_num=cfg["test_env_num"],
-                seed=seed,
-            )
-            print(f"  Test items: {test_n}")
             baseline_test_dir = os.path.join(out_root, "test_eval_baseline")
             os.makedirs(baseline_test_dir, exist_ok=True)
-            baseline_test_results = adapter.rollout(test_env, skill_init, baseline_test_dir)
+            if test_suite_results is not None:
+                baseline_outcome = test_suite_results["baseline"]
+                baseline_test_results = baseline_outcome["rows"]
+                test_n = baseline_outcome["n_items"]
+            else:
+                baseline_test_results, test_n = _run_eval_rollout(
+                    "valid_unseen",
+                    cfg["test_env_num"],
+                    seed,
+                    skill_init,
+                    baseline_test_dir,
+                )
+            print(f"  Test items: {test_n}")
             baseline_test_hard, baseline_test_soft = compute_score(baseline_test_results)
             baseline_buckets = _compute_task_type_buckets(baseline_test_results, task_types)
             print("\n  === Baseline Test Results (S_0) ===")
@@ -2465,15 +2667,21 @@ class ReflACTTrainer:
             print(f"\n{'='*60}")
             print("  BEST SKILL TEST — evaluate best skill on Test set (valid_unseen)")
             print(f"{'='*60}")
-            test_env2, test_n2 = _build_eval_env(
-                split="valid_unseen",
-                env_num=cfg["test_env_num"],
-                seed=seed,
-            )
-            print(f"  Test items: {test_n2}")
             test_dir = os.path.join(out_root, "test_eval")
             os.makedirs(test_dir, exist_ok=True)
-            test_results = adapter.rollout(test_env2, best_skill, test_dir)
+            if test_suite_results is not None:
+                best_outcome = test_suite_results["best"]
+                test_results = best_outcome["rows"]
+                test_n2 = best_outcome["n_items"]
+            else:
+                test_results, test_n2 = _run_eval_rollout(
+                    "valid_unseen",
+                    cfg["test_env_num"],
+                    seed,
+                    best_skill,
+                    test_dir,
+                )
+            print(f"  Test items: {test_n2}")
             test_hard, test_soft = compute_score(test_results)
             best_buckets = _compute_task_type_buckets(test_results, task_types)
             print("\n  === Best Skill Test Results ===")
@@ -2529,15 +2737,23 @@ class ReflACTTrainer:
                     print(f"\n{'='*60}")
                     print("  FINAL SKILL TEST — evaluate last skill on Test set (valid_unseen)")
                     print(f"{'='*60}")
-                    test_env3, test_n3 = _build_eval_env(
-                        split="valid_unseen",
-                        env_num=cfg["test_env_num"],
-                        seed=seed,
-                    )
-                    print(f"  Test items: {test_n3}")
                     final_test_dir = os.path.join(out_root, "test_eval_final")
                     os.makedirs(final_test_dir, exist_ok=True)
-                    final_test_results = adapter.rollout(test_env3, current_skill, final_test_dir)
+                    if test_suite_results is not None:
+                        final_outcome = test_suite_results["final"]
+                        if final_outcome["error"] is not None:
+                            raise final_outcome["error"]
+                        final_test_results = final_outcome["rows"]
+                        test_n3 = final_outcome["n_items"]
+                    else:
+                        final_test_results, test_n3 = _run_eval_rollout(
+                            "valid_unseen",
+                            cfg["test_env_num"],
+                            seed,
+                            current_skill,
+                            final_test_dir,
+                        )
+                    print(f"  Test items: {test_n3}")
                     final_test_hard, final_test_soft = compute_score(final_test_results)
                     final_buckets = _compute_task_type_buckets(final_test_results, task_types)
                     print("\n  === Final Skill Test Results ===")
@@ -2586,6 +2802,11 @@ class ReflACTTrainer:
         n_skip = sum(1 for h in history if h.get("action") == "skip_no_patches")
 
         token_summary = get_token_summary()
+        sequential_records = [
+            record["sequential_validation"]
+            for record in history
+            if isinstance(record.get("sequential_validation"), dict)
+        ]
 
         # Epoch-level statistics
         epoch_stats = []
@@ -2639,6 +2860,30 @@ class ReflACTTrainer:
             ),
             "total_wall_time_s": round(total_wall, 1),
             "token_summary": token_summary,
+            "evaluation_cache": eval_cache.stats(),
+            "sequential_validation": (
+                {
+                    "steps": len(sequential_records),
+                    "early_rejects": sum(
+                        1 for record in sequential_records
+                        if record.get("early_rejected")
+                    ),
+                    "evaluated_items": sum(
+                        int(record.get("evaluated_items", 0))
+                        for record in sequential_records
+                    ),
+                    "saved_items": sum(
+                        max(
+                            int(record.get("full_items", 0))
+                            - int(record.get("evaluated_items", 0)),
+                            0,
+                        )
+                        for record in sequential_records
+                    ),
+                }
+                if sequential_records
+                else None
+            ),
         }
         with open(os.path.join(out_root, "summary.json"), "w") as f:
             json.dump(summary, f, indent=2, ensure_ascii=False)
