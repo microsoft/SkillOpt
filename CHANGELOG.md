@@ -358,6 +358,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   the Codex backend uses, and the harvester drops a single-turn session only
   when its prompt starts with it. This covers custom prompt templates, and a
   user session that quotes an engine prompt is kept (#310).
+- The first SkillOpt-Sleep `adopt` works if the user has no personal skills
+  directory yet. The default skill was refused as "outside the allowed skill
+  roots", because only existing directories were allowed. With `--auto-adopt`,
+  every night failed before its state was saved, so the next one processed the
+  same sessions again (#594).
 - The nightly cron job from `skillopt-sleep schedule` now runs with the `PATH`
   it was scheduled from, unless that `PATH` is too long for the cron entry
   (`schedule` then says so). Under cron's `PATH=/usr/bin:/bin` a Claude CLI
