@@ -7,7 +7,10 @@ import json
 
 import pytest
 
-from skillopt.envs.livemathematicianbench.dataloader import LiveMathematicianBenchDataLoader
+from skillopt.envs.livemathematicianbench.dataloader import (
+    LiveMathematicianBenchDataLoader,
+    _normalize_item,
+)
 
 LABELS = ["A", "B", "C", "D", "E"]
 
@@ -113,3 +116,67 @@ def test_train_batches_keep_the_correct_answer(make_loader):
         _assert_well_formed(item, by_id[item["id"]])
     # One epoch covers every training item exactly once.
     assert sorted(item["id"] for spec in epoch for item in spec.payload) == sorted(by_id)
+
+
+@pytest.mark.parametrize("wrapped_label", ["(B)", "[B]", "**B**", "B.", "B)"])
+def test_normalize_item_matches_wrapped_labels_without_duplicating(wrapped_label):
+    raw = {
+        "question": "What is 1 + 1?",
+        "choices": [
+            {"label": "(A)", "text": "1"},
+            {"label": wrapped_label, "text": "2"},
+            {"label": "[C]", "text": "3"},
+        ],
+        "correct_choice": {"label": "B", "text": ""},
+    }
+
+    item = _normalize_item(raw, row_idx=0, source_path="qa.json")
+
+    assert len(item["choices"]) == 3
+    assert item["correct_choice"] == {"label": "B", "text": "2"}
+
+
+def test_normalize_item_sorts_wrapped_labels_when_appending_missing_choice():
+    raw = {
+        "question": "What is 2 + 2?",
+        "choices": [
+            {"label": "[B]", "text": "3"},
+            {"label": "(A)", "text": "2"},
+        ],
+        "correct_choice": {"label": "C", "text": "4"},
+    }
+
+    item = _normalize_item(raw, row_idx=0, source_path="qa.json")
+
+    assert [choice["label"] for choice in item["choices"]] == ["(A)", "[B]", "C"]
+
+
+def test_shuffling_wrapped_labels_preserves_correct_answer(tmp_path):
+    wrapped = [
+        {
+            "id": f"2026-01:{i}",
+            "question": f"Question {i}",
+            "choices": [
+                {"label": "(A)", "text": f"choice {i}A"},
+                {"label": "[B]", "text": f"choice {i}B"},
+                {"label": "**C**", "text": f"choice {i}C"},
+                {"label": "D.", "text": f"choice {i}D"},
+                {"label": "E)", "text": f"choice {i}E"},
+            ],
+            "correct_choice": {"label": "C", "text": f"choice {i}C"},
+        }
+        for i in range(8)
+    ]
+    for split in ("train", "val", "test"):
+        (tmp_path / split).mkdir()
+        (tmp_path / split / "items.json").write_text(json.dumps(wrapped), encoding="utf-8")
+
+    loader = LiveMathematicianBenchDataLoader(
+        split_dir=str(tmp_path), split_mode="split_dir", shuffle_choices=True
+    )
+    loader.setup({})
+    batch = loader.build_eval_batch(0, "val", seed=42).payload
+
+    for item, source in zip(batch, wrapped):
+        _assert_well_formed(item, source)
+    assert {item["correct_choice"]["label"] for item in batch} != {"C"}
