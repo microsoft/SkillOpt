@@ -30,3 +30,4 @@ env:
   max_completion_tokens: 16384
   workers: 24
   limit: 0
+  rollout_microbatch_size: 1

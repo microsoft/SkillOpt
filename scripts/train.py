@@ -303,6 +303,7 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
                    choices=["both", "failure_only"])
     p.add_argument("--skill_aware_consolidate_threshold", type=int)
     p.add_argument("--data_path", type=str)
+    p.add_argument("--rollout_microbatch_size", type=int)
     p.add_argument("--split_mode", type=str,
                    choices=["ratio", "split_dir"])
     p.add_argument("--split_ratio", type=str)
@@ -528,6 +529,7 @@ _LEGACY_TO_STRUCTURED: dict[str, str] = {
     "test_env_num": "evaluation.test_env_num",
     "eval_test": "evaluation.eval_test",
     "env": "env.name",
+    "rollout_microbatch_size": "env.rollout_microbatch_size",
     "skill_init": "env.skill_init",
     "out_root": "env.out_root",
 }
