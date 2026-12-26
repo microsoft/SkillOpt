@@ -160,6 +160,10 @@ All notable changes to SkillOpt are documented here. This project adheres to
 - A dataset file that holds a single record, as one JSON object or as one
   JSONL line, now loads as one item. It was previously split into the
   record's field values.
+- JSON Lines from the CLI backends and in dataset files are split only at
+  newlines. They were also split at U+0085, U+2028 and U+2029, which JSON allows
+  in strings, so an answer with one of these characters was lost and a dataset
+  with one could not be loaded (#592).
 - Slow-update guidance that contains a protected-region marker no longer
   closes the region early. The marker is removed before the guidance is
   written, so the rest of the guidance stays inside the region.
