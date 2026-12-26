@@ -50,6 +50,24 @@ def test_adaptive_model_effort_at_http_boundary(requests, method, effort, model,
     assert not {"service_tier", "reasoning_split", "chat_template_kwargs"} & payload.keys()
 
 
+@pytest.mark.parametrize("model,base_url,expected", [
+    ("MiniMax-M4", backend.REGION_BASE_URLS["global_en"], None),
+    ("MiniMax-M4", backend.REGION_BASE_URLS["cn_zh"] + "/chat/completions/", None),
+    ("MiniMax-M3", backend.REGION_BASE_URLS["global_en"], 0.7),
+    ("custom-model", backend.REGION_BASE_URLS["global_en"], 0.7),
+    ("MiniMax-M4", "https://gateway.example/v1", 0.7),
+])
+def test_temperature_at_http_boundary(requests, monkeypatch, model, base_url, expected):
+    monkeypatch.setattr(backend, "TARGET_DEPLOYMENT", model)
+    monkeypatch.setattr(backend, "BASE_URL", base_url)
+    monkeypatch.setattr(backend, "TEMPERATURE", 0.7)
+    backend.chat_target("system", "hello", retries=1)
+    if expected is None:
+        assert "temperature" not in requests[0]
+    else:
+        assert requests[0]["temperature"] == expected
+
+
 def test_shared_effort_and_per_call_override(requests):
     backend.set_reasoning_effort("high")
     backend.chat_target("system", "hello", retries=1)
