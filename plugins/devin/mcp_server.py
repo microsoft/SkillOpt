@@ -210,7 +210,8 @@ def _run_harvest() -> EngineResult:
     try:
         proc = subprocess.run(
             [sys.executable, harvester, "--out-dir", CLAUDE_HOME],
-            capture_output=True, text=True, timeout=60, env=env,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=60, env=env,
         )
         out = (proc.stdout or "").strip()
         err = (proc.stderr or "").strip()
@@ -283,7 +284,8 @@ def _run_engine(action: str, args: object) -> EngineResult:
     env["PYTHONPATH"] = REPO_ROOT + os.pathsep + env.get("PYTHONPATH", "")
     try:
         proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True,
-                              text=True, timeout=3600, env=env)
+                              text=True, encoding="utf-8", errors="replace",
+                              timeout=3600, env=env)
     except Exception as e:
         return EngineResult(f"[error] failed to run engine: {e}", 1, harvest.text)
     out = (proc.stdout or "").strip()
@@ -410,6 +412,9 @@ def handle(req: object):
 
 
 def main() -> int:
+    # MCP messages are UTF-8, but on Windows stdin uses the ANSI code page.
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8")
     for line in sys.stdin:
         line = line.strip()
         if not line:

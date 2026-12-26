@@ -480,6 +480,11 @@ def harvest_skills(workspaces: List[str], out_dir: str) -> int:
 # ── main ─────────────────────────────────────────────────────────────────────
 
 def main(argv=None) -> int:
+    # On Windows, output to a pipe uses the ANSI code page by default.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
     parser = argparse.ArgumentParser(
         description="Generate SkillOpt-Sleep transcripts from Devin local data"
     )
