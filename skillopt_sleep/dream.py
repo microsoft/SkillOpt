@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 from typing import Callable, List, Optional
 
+from skillopt_sleep import cjk
 from skillopt_sleep.consolidate import (
     ConsolidationResult,
     consolidate,
@@ -61,7 +62,9 @@ def dream_augment(real_tasks: List[TaskRecord], *, factor: int = 1) -> List[Task
 # ── associative recall (experience replay of similar past tasks) ──────────────
 
 def _tokens(text: str) -> set:
-    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) > 2}
+    if not cjk.has_cjk(text):
+        return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) > 2}
+    return cjk.tokenize(text)
 
 
 def _normalize_split(value: str) -> str:
@@ -120,7 +123,8 @@ def recall_similar(
             break
         # recall as training material; copy so the source archive is untouched
         out.append(TaskRecord(
-            id=f"recall:{h.id}", project=h.project, intent=h.intent,
+            id=f"recall:{h.id}",
+            project=h.project, intent=h.intent,
             context_excerpt=h.context_excerpt, reference_kind=h.reference_kind,
             reference=h.reference, judge=dict(h.judge), system=h.system,
             tags=list(h.tags) + ["recall"], split="train", origin="real",
