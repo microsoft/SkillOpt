@@ -481,6 +481,14 @@ All notable changes to SkillOpt are documented here. This project adheres to
   run showed up as its `skills/` and `steps/` folders with no score. It now
   lists each run with its benchmark, best selection score and step count, from
   `config.json`, `summary.json` and `history.json` (#492).
+- The WebUI launch check resolves the config the same way `scripts/train.py`
+  does. It ignored `model.backend`, so a config that picks `claude`, `codex`,
+  `copilot` or `openai_compatible` that way was refused for a missing Azure
+  endpoint that training never uses. With a target-only backend such as `qwen`
+  or `claude_code_exec`, it now asks for an Azure endpoint for the optimizer
+  only. For a Qwen target it then checks the server at the URL training uses.
+  A role backend training would reject, such as `target_backend: codex`, is
+  now reported before launch (#575).
 - Surface Claude CLI spawn failures instead of silently turning them into zero
   scores (thanks @Phoenix0531-sudo, #126).
 - Improve Claude CLI behavior on Windows, including `.cmd` resolution and
