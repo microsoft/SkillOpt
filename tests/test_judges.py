@@ -95,6 +95,30 @@ class TestCheckOperators(unittest.TestCase):
             0.0,
         )
 
+    def test_section_contains_ignores_headings_in_fenced_code(self) -> None:
+        responses = (
+            "```markdown\n## Key Risks\n```",
+            "  ~~~python\r\n### Key Risks\r\n   ~~~~  \r\n",
+            "````markdown\n```\n~~~~\n```` still code\n## Key Risks\n````",
+            "```markdown\n## Key Risks",
+            "- Example\n  ```markdown\n  ## Key Risks\n  ```",
+        )
+        for response in responses:
+            with self.subTest(response=response):
+                self.assertEqual(self._score("section_contains", "Key Risks", response)[0], 0.0)
+
+    def test_section_contains_reads_headings_outside_fenced_code(self) -> None:
+        responses = (
+            "### Key Risks\n```markdown\nexample",
+            "````markdown\nexample\n````` \t\n### Key Risks",
+            "```invalid ` info\n### Key Risks",
+            "    ```markdown\n### Key Risks",
+            "- Example\n  ```markdown\n  sample\n\n### Key Risks",
+        )
+        for response in responses:
+            with self.subTest(response=response):
+                self.assertEqual(self._score("section_contains", "Key Risks", response)[0], 1.0)
+
     def test_tool_called_via_marker(self) -> None:
         self.assertEqual(self._score("tool_called", "search", "TOOL_CALL: search")[0], 1.0)
         self.assertEqual(self._score("tool_called", "search", "nope", ["search"])[0], 1.0)
