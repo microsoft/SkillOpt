@@ -8,6 +8,7 @@ literal: ``1,234`` is a tuple to ``ast.literal_eval`` and ``0.50`` is a float.
 from __future__ import annotations
 
 import csv
+import json
 
 import pytest
 
@@ -71,3 +72,50 @@ def test_loader_reads_a_comma_number_answer_from_csv(tmp_path):
     assert items[0]["answers"] == ["2,000,000"]
     assert items[0]["answer"] == "2,000,000"
     assert items[1]["answers"] == ["Paris", "paris"]
+
+
+@pytest.mark.parametrize("suffix", ["json", "jsonl", "csv"])
+def test_ratio_split_reloads_docvqa_answers(tmp_path, suffix):
+    source = tmp_path / f"questions.{suffix}"
+    rows = [{"id": str(i), "question": f"Q{i}?", "image_path": f"{i}.png", "answer": "1,234"} for i in range(10)]
+    if suffix == "csv":
+        with source.open("w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=rows[0])
+            writer.writeheader()
+            writer.writerows(rows)
+    else:
+        rows[0]["answers"] = ["1,234", "1234"]
+        rows[1]["answer"] = 0
+        rows[2]["answer"] = ""
+        rows[2]["ground_truth"] = "Paris"
+        rows[3] = {"id": "3", "question": "Total? document_path: invoice.png", "answer": "0.50"}
+        text = json.dumps(rows) if suffix == "json" else "\n".join(map(json.dumps, rows))
+        source.write_text(text, encoding="utf-8")
+
+    loader = DocVQADataLoader(data_path=str(source), split_mode="ratio", split_ratio="2:1:7")
+    loader.setup({"out_root": str(tmp_path), "env": "docvqa"})
+
+    assert [len(loader.train_items), len(loader.val_items), len(loader.test_items)] == [2, 1, 7]
+    items = {item["id"]: item for item in loader.train_items + loader.val_items + loader.test_items}
+    assert items["0"]["image_paths"] == ["0.png"]
+    assert items["0"]["answer"] == "1,234"
+    if suffix == "csv":
+        assert items["0"]["answers"] == ["1,234"]
+    else:
+        assert items["0"]["answers"] == ["1,234", "1234"]
+        assert items["1"]["answers"] == ["0"]
+        assert items["2"]["answers"] == ["Paris"]
+        assert items["3"]["image_paths"] == ["invoice.png"]
+
+
+def test_split_dir_keeps_csv_precedence_and_can_reload_generated_items(tmp_path):
+    loader = DocVQADataLoader(split_mode="split_dir")
+    with pytest.raises(FileNotFoundError, match="json"):
+        loader.load_split_items(str(tmp_path))
+
+    (tmp_path / "val.json").write_text('[{"answers": [0, "zero"]}]', encoding="utf-8")
+    assert loader.load_split_items(str(tmp_path))[0]["answers"] == ["0", "zero"]
+    (tmp_path / "val.csv").write_text("answer\nParis\n", encoding="utf-8")
+    assert loader.load_split_items(str(tmp_path))[0]["answer"] == "Paris"
+    (tmp_path / "items.json").write_text('[{"answer": "generated"}]', encoding="utf-8")
+    assert DocVQADataLoader(split_mode="ratio").load_split_items(str(tmp_path))[0]["answer"] == "generated"
