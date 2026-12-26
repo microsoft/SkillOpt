@@ -125,6 +125,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   (thanks @AKhozya, #131).
 
 ### Changed
+- SkillOpt-Sleep keeps review excerpts from the first eight distinct sessions
+  with context for each repeated task. Later sessions still contribute source
+  IDs and outcomes. Replay continues to use the first task's context.
 - **SkillOpt-Sleep legacy adoption confinement**: `adopt` now derives allowed
   destinations from the caller (`invoked_project`, `skill_search_roots(cfg)`,
   and explicit `target_skill_path`), treating manifest values as a consistency

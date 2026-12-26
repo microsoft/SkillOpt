@@ -90,7 +90,8 @@ class TaskRecord:
     # one. Empty means unknown or ambiguous, which keeps the task in the
     # existing managed-skill catch-all path.
     skill_hint: str = ""
-    # Bounded excerpts from individual sessions for review. Replay uses context_excerpt.
+    # Keep this field last for compatibility with existing positional callers.
+    # Deduplication bounds review excerpts. Replay uses context_excerpt.
     context_by_session: Dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
