@@ -15,7 +15,7 @@ from skillopt.envs.officeqa.tool_runtime import (
     resolve_docs_roots,
     run_tool,
 )
-from skillopt.envs.task_output import confined_task_output_dir
+from skillopt.envs.task_output import confined_task_output_dir, resume_batch
 from skillopt.model import chat_target_messages, get_target_backend, is_target_exec_backend
 from skillopt.model.codex_harness import prepare_workspace, render_skill_md, run_target_exec
 from skillopt.prompts import load_prompt
@@ -802,18 +802,7 @@ def run_batch(
 ) -> list[dict]:
     results_path = os.path.join(out_root, "results.jsonl")
     os.makedirs(out_root, exist_ok=True)
-    done_ids: set[str] = set()
-    existing: list[dict] = []
-    if os.path.exists(results_path):
-        with open(results_path, encoding="utf-8") as f:
-            for line in f:
-                try:
-                    row = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                done_ids.add(str(row.get("id")))
-                existing.append(row)
-    pending = [item for item in items if str(item["id"]) not in done_ids]
+    existing, pending = resume_batch(items, results_path, encoding="utf-8")
     if not pending:
         return existing
     total = len(existing) + len(pending)
