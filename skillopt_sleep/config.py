@@ -90,6 +90,7 @@ DEFAULTS: Dict[str, Any] = {
     "multi_skill_report": False,
     # ── adoption / safety ──────────────────────────────────────────────────
     "auto_adopt": False,          # default: stage + require explicit `adopt`
+    "lock_timeout": 1800.0,       # seconds to wait for another cycle's state.json lock (0 = fail immediately)
     "managed_skill_name": "skillopt-sleep-learned",
     "redact_secrets": True,
     "seed": 42,
