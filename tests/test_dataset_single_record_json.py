@@ -42,3 +42,22 @@ def test_data_wrapper_still_yields_its_list(tmp_path):
     path.write_text(json.dumps({"data": [RECORD]}), encoding="utf-8")
 
     assert _load_json_or_jsonl(str(path)) == [RECORD]
+
+
+def test_searchqa_raw_loader_keeps_a_single_jsonl_record(tmp_path):
+    from skillopt.envs.searchqa.dataloader import _load_items
+
+    path = tmp_path / "one.jsonl"
+    path.write_text(json.dumps(RECORD) + "\n", encoding="utf-8")
+    assert _load_items(str(path)) == [RECORD]
+
+
+def test_spreadsheetbench_keeps_a_single_json_task_and_empty_wrapper(tmp_path):
+    from skillopt.envs.spreadsheetbench.rollout import load_items
+
+    path = tmp_path / "tasks.json"
+    task = {"id": "t1", "instruction": "Sum column A"}
+    path.write_text(json.dumps(task), encoding="utf-8")
+    assert load_items(str(path)) == [task]
+    path.write_text(json.dumps({"data": []}), encoding="utf-8")
+    assert load_items(str(path)) == []
