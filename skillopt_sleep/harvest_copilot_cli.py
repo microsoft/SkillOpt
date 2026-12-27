@@ -22,6 +22,7 @@ from urllib.request import pathname2url
 
 from skillopt_sleep.harvest import (
     _detect_feedback,
+    _ended_before,
     _is_agent_session,
     _is_headless_replay,
     _is_meta_prompt,
@@ -65,7 +66,7 @@ def _ro_uri(path: str) -> str:
 
 
 def _norm_ts(value: Any) -> str:
-    """Normalize ``YYYY-MM-DD HH:MM:SS`` to ISO ``T`` form.
+    """Normalize ``YYYY-MM-DD HH:MM:SS`` (SQLite UTC) to ISO ``...Z`` form.
 
     The Copilot CLI store uses a space separator, but the shared
     :func:`_is_headless_replay` duration heuristic strptimes a ``T``-separated
@@ -76,6 +77,8 @@ def _norm_ts(value: Any) -> str:
     v = value.strip()
     if len(v) >= 19 and v[10] == " ":
         v = v[:10] + "T" + v[11:]
+        if len(v) == 19:
+            v += "Z"
     return v
 
 
@@ -134,20 +137,9 @@ def harvest_copilot_cli(
         return []
     try:
         con.row_factory = sqlite3.Row
-        params: list[Any] = []
-        where = ""
-        if since_iso:
-            # since_iso is a cutoff on when a session *ended*, matching the
-            # other harvesters; filter on updated_at so a long-lived session
-            # that started earlier but ended after the cutoff is still kept.
-            # Timestamps mix "YYYY-MM-DD HH:MM:SS" and ISO-8601 text, which only
-            # compare safely at day granularity.
-            where = "WHERE substr(updated_at, 1, 10) >= substr(?, 1, 10)"
-            params.append(since_iso)
         rows = con.execute(
             "SELECT id, cwd, repository, branch, created_at, updated_at "
-            f"FROM sessions {where} ORDER BY updated_at DESC",
-            params,
+            "FROM sessions ORDER BY updated_at DESC"
         ).fetchall()
 
         digests: List[SessionDigest] = []
@@ -159,6 +151,11 @@ def harvest_copilot_cli(
             if not project:
                 continue
             if not _project_matches(project, scope, invoked_project):
+                continue
+            # The cutoff is on when a session *ended*. It is local time and the
+            # store is UTC, so compare instants, as the other harvesters do.
+            ended_at = _norm_ts(row["updated_at"])
+            if since_iso and _ended_before(ended_at, since_iso):
                 continue
 
             turns = con.execute(
@@ -216,7 +213,7 @@ def harvest_copilot_cli(
                     project=project,
                     git_branch=row["branch"] or "",
                     started_at=_norm_ts(row["created_at"]),
-                    ended_at=_norm_ts(row["updated_at"]),
+                    ended_at=ended_at,
                     user_prompts=prompts,
                     assistant_finals=finals,
                     tools_used=tools,

@@ -154,6 +154,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- **SkillOpt-Sleep Copilot CLI harvest no longer skips recent sessions.**
+  `--source copilot_cli` compared the date of the stored local-time cutoff with
+  the date of the UTC session timestamps, so east of UTC a session that ended
+  after the last harvest could be skipped for good. Both are now compared as
+  instants, as the other harvesters do.
 - Chat backends that use the Responses API now send multimodal user content
   as input parts. Text parts become `input_text` and image parts become
   `input_image`, instead of the Python repr of the parts list.
