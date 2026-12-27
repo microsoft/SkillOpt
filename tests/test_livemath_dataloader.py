@@ -136,6 +136,32 @@ def test_normalize_item_matches_wrapped_labels_without_duplicating(wrapped_label
     assert item["correct_choice"] == {"label": "B", "text": "2"}
 
 
+@pytest.mark.parametrize("source", ["raw", "split"])
+def test_conflicting_wrapped_labels_are_rejected_before_shuffling(tmp_path, source):
+    item = _item(2)
+    item["choices"].append({"label": "(C)", "text": "a different answer"})
+    path = tmp_path / "items.json"
+    path.write_text(json.dumps([_item(1), item]), encoding="utf-8")
+
+    loader = LiveMathematicianBenchDataLoader()
+    with pytest.raises(ValueError, match="row 2.*'C'") as exc:
+        if source == "raw":
+            loader.load_raw_items(str(path))
+        else:
+            loader.load_split_items(str(tmp_path))
+    assert str(tmp_path) in str(exc.value)
+
+
+def test_identical_text_under_equivalent_labels_is_unambiguous():
+    item = _item(1)
+    item["choices"].append({"label": "[C]", "text": "choice 1C"})
+    item["correct_choice"] = "(C)"
+
+    normalized = _normalize_item(item, row_idx=0, source_path="qa.json")
+
+    assert normalized["correct_choice"] == {"label": "C", "text": "choice 1C"}
+
+
 def test_normalize_item_sorts_wrapped_labels_when_appending_missing_choice():
     raw = {
         "question": "What is 2 + 2?",
@@ -177,6 +203,7 @@ def test_shuffling_wrapped_labels_preserves_correct_answer(tmp_path):
     loader.setup({})
     batch = loader.build_eval_batch(0, "val", seed=42).payload
 
+    assert len(batch) == len(wrapped)
     for item, source in zip(batch, wrapped):
         _assert_well_formed(item, source)
     assert {item["correct_choice"]["label"] for item in batch} != {"C"}
