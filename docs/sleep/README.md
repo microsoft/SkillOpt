@@ -190,25 +190,6 @@ that optimization quality is preserved for non-rule tasks. Restoring richer
 feedback requires a future typed, explicitly learning-safe feedback API rather
 than reusing raw judge rationale.
 
-## Local replay settings
-
-Put the following settings in `.env` at the root of the **SkillOpt checkout**.
-The Sleep runner reads them automatically even when the target project is
-elsewhere. Existing process environment variables take precedence. Sleep reads
-only these three keys, without executing the file or exporting its contents.
-
-| Setting | Default without configuration | Example in [.env.example](../../.env.example) |
-| --- | --- | --- |
-| `SKILLOPT_SLEEP_CODEX_TIMEOUT_SECONDS` | 240 | 900 |
-| `SKILLOPT_SLEEP_CODEX_TIMEOUT_ATTEMPTS` | 3 | 1 |
-| `SKILLOPT_SLEEP_WORKERS` | 1 | 2 |
-
-All three settings take positive integers. The timeout applies to each
-Codex CLI process, including task extraction, tool runs and judging. Attempts
-include the first invocation. A value of 1 disables retries after a timeout.
-Other transient failures keep their own retry policy. Workers limit concurrent
-task replays and dream rollouts. Session extraction remains sequential.
-
 ## How to use it
 
 ### Quickest path: the `skillopt-sleep` CLI (pip)
