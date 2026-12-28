@@ -10,9 +10,9 @@ _NUMERIC_CHARS = set("0123456789.-")
 _DECIMAL_RE = re.compile(r"(-?)(\d*)\.(\d+)(%?)")
 # An answer that is one unsigned amount in brackets: "(1,234)", "$(5.2) million", "(12.5%)".
 _AFTER_AMOUNT = r"(?: ?%)?(?: ?(?:thousand|million|billion|trillion|nominal|dollar)s?\b)*"
-_BRACKETED_AMOUNT_RE = re.compile(
-    rf"\$? ?\( ?\$? ?(\d[\d,]*(?:\.\d+)?|\.\d+)({_AFTER_AMOUNT}) ?\)({_AFTER_AMOUNT}) ?\.?"
-)
+# Commas must group thousands, so "(1,2)" is not an amount.
+_UNSIGNED_NUMBER = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+"
+_BRACKETED_AMOUNT_RE = re.compile(rf"\$? ?\( ?\$? ?({_UNSIGNED_NUMBER})({_AFTER_AMOUNT}) ?\)({_AFTER_AMOUNT}) ?\.?")
 _BRACKETED_YEAR_RE = re.compile(r"\( ?(?:19|20)\d\d ?\) ?\.?")
 _SCALE_RE = re.compile(r"\b(million|billion)s?\b")
 

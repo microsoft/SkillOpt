@@ -204,6 +204,12 @@ All notable changes to SkillOpt are documented here. This project adheres to
   and zero. `$5.2 billion` also no longer matches `$5.2 million`, and in a list
   each amount is held to its own scale: `[1 million, 2 billion]` no longer matches
   `[1 million, 2 million]`. A scale written on one side only still matches.
+  OfficeQA scores can move both ways relative to earlier runs: up when a bracketed
+  amount meets a signed gold (`(1,234)` vs `-1,234`); down when it meets an unsigned
+  gold (`(1,234)` vs `1,234`, `(5)` vs `5`, bracketed years outside 1900–2099); and
+  down when the two sides name different scales (`$5.2 billion` vs `$5.2 million`:
+  EM 1→0, F1 1→0.5). Results from before and after this change are not directly
+  comparable.
 - OfficeQA matches a negative number written with a Unicode minus sign
   (U+2212) against its hyphen-minus form. PDF-extracted tables often write
   `−5.2` with U+2212, which normalized differently from the gold `-5.2`, so a

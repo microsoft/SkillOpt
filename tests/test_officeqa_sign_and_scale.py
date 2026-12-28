@@ -23,6 +23,8 @@ from skillopt.envs.officeqa.evaluator import evaluate
         ("$(1,234)", "-1,234"),
         ("(12.5%)", "-12.5%"),
         ("(12.5)%", "-12.5%"),
+        ("(1,234,567.5)", "-1,234,567.5"),
+        ("(1234)", "-1,234"),
         ("(1,234) million", "-1,234"),
         ("(1,234 million)", "-1,234 million"),
         ("(2,019)", "-2,019"),
@@ -68,6 +70,21 @@ def test_other_brackets_keep_their_meaning(prediction, gold):
 
     assert result["em"] == 1.0
     assert result["f1"] == 1.0
+
+
+@pytest.mark.parametrize(
+    ("malformed", "digits"),
+    [
+        ("(1,2)", "12"),
+        ("(1,,234)", "1234"),
+        ("(5,)", "5"),
+        ("(12,34)", "1234"),
+    ],
+)
+def test_malformed_thousands_are_not_a_negative_amount(malformed, digits):
+    # The brackets and commas are dropped as punctuation, as before.
+    assert evaluate(malformed, f"-{digits}")["em"] == 0.0
+    assert evaluate(malformed, digits)["em"] == 1.0
 
 
 @pytest.mark.parametrize(
