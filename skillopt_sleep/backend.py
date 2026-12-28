@@ -431,14 +431,14 @@ class CliBackend(Backend):
         self.timeout = timeout
         self._tokens = 0
         self._cache: Dict[str, str] = {}
-        # Per-thread token deltas and Codex errors for parallel replay.
-        self._thread_local = threading.local()
-        self.last_call_error = ""
         self.last_reflect_raw = ""
         # Guards _cache/_tokens against concurrent mutation on the opt-in
         # parallel replay path (SKILLOPT_SLEEP_WORKERS>1). The model call
         # itself stays outside the lock so parallel workers can overlap.
         self._lock = threading.Lock()
+        # Per-thread token delta for call-local accounting under parallel replay.
+        self._thread_local = threading.local()
+        self.last_call_error = ""
         # Per-thread marker: set by a backend that self-reports provider usage so
         # _cached_call/_reflect skip their length-estimate (no double charge).
         # Thread-local so parallel workers can never read another worker's marker.
@@ -1706,6 +1706,7 @@ class CodexCliBackend(CliBackend):
         """One codex exec attempt: returns the response text, or "" on
         timeout/exception/empty-output (with last_call_error set). ``_call``
         wraps this with retries so a transient failure is NOT silently scored 0."""
+        import tempfile
         from skillopt_sleep.harvest_codex import CODEX_REPLAY_SENTINEL
 
         prompt = CODEX_REPLAY_SENTINEL + "\n\n" + prompt
@@ -1809,9 +1810,10 @@ class CodexCliBackend(CliBackend):
                     redact_secrets(err[:200]),
                 )
                 break  # fail fast: retrying a 401 just burns calls
-            if attempt + 1 >= limit:
+            if attempt < limit - 1:
+                _t.sleep(min(6.0, (2 ** attempt) * 0.5) + _r.random() * 0.3)
+            else:
                 break
-            _t.sleep(min(6.0, (2 ** min(attempt, 4)) * 0.5) + _r.random() * 0.3)
         return out
 
     def attempt_with_tools(self, task, skill, memory, tools, sample_id: int = 0):
@@ -1830,8 +1832,7 @@ class CodexCliBackend(CliBackend):
         self._reset_call_delta()
         # Codex exec runs in a sandbox with shell access; expose the same real
         # `search` shim and let it run (workspace-write so the shim can log).
-        import stat
-
+        import tempfile, shutil, stat
         work = tempfile.mkdtemp(prefix="skillopt_sleep_codextools_")
         from skillopt_sleep.harvest_codex import CODEX_REPLAY_SENTINEL
         calllog = os.path.join(work, "_tool_calls.log")

@@ -3284,7 +3284,10 @@ class TestDiagnosticsRedaction(unittest.TestCase):
         """The codex auth-error log line (a secondary on-disk sink when a file
         log handler is attached) must not emit the raw stderr token verbatim."""
         from skillopt_sleep.backend import CodexCliBackend
-        be = CodexCliBackend(codex_path="codex", timeout=1)
+        be = CodexCliBackend.__new__(CodexCliBackend)  # no __init__ side effects
+        be.timeout = 1
+        be._AUTH_MARKERS = CodexCliBackend._AUTH_MARKERS
+        be._thread_local = mock.Mock()
         secret = "sk-LOGLEAK0011223344aa"
         calls = {"n": 0}
 

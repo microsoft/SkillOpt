@@ -21,7 +21,6 @@ from typing import List, Optional, Tuple
 from skillopt_sleep.backend import Backend, _extract_json
 from skillopt_sleep.gate import select_gate_score
 from skillopt_sleep.replay import replay_one
-from skillopt_sleep.replay_config import workers as replay_workers
 from skillopt_sleep.types import (
     EditRecord,
     ReplayResult,
@@ -74,6 +73,7 @@ def multi_rollout(
     phase's dominant cost). ``workers`` defaults to the SKILLOPT_SLEEP_WORKERS
     env (capped at k); set to 1 to force serial (used by the mock tests).
     """
+    from skillopt_sleep.replay_config import workers as replay_workers
     rs = RolloutSet(task=task)
     k = max(1, k)
     if workers <= 0:

@@ -10,11 +10,9 @@ self-reported tool call.
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from typing import List, Tuple
 
 from skillopt_sleep.backend import Backend, call_attempt_with_tools
-from skillopt_sleep.replay_config import workers as replay_workers
 from skillopt_sleep.types import ReplayResult, TaskRecord
 
 
@@ -116,6 +114,10 @@ def replay_one(backend: Backend, task: TaskRecord, skill: str, memory: str,
         latency_ms=round(latency_ms, 1),
         optimizer_feedback=(optimizer_feedback if hard < 1.0 else ""),
     )
+
+
+from skillopt_sleep.replay_config import workers as replay_workers
+from concurrent.futures import ThreadPoolExecutor
 
 
 def replay_batch(

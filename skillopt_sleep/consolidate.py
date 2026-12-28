@@ -22,7 +22,6 @@ from skillopt_sleep.gate import evaluate_gate, select_gate_score
 from skillopt_sleep.handoff_backend import PendingCalls
 from skillopt_sleep.memory import apply_edits_detailed
 from skillopt_sleep.replay import aggregate_scores, replay_batch
-from skillopt_sleep.replay_config import workers as replay_workers
 from skillopt_sleep.staging import StagingError
 from skillopt_sleep.types import (
     EditRecord,
@@ -659,6 +658,7 @@ def consolidate(
             # times out on real backends. Cap total in-flight at the worker env.
             from concurrent.futures import ThreadPoolExecutor
 
+            from skillopt_sleep.replay_config import workers as replay_workers
             from skillopt_sleep.rollout import contrastive_reflect, multi_rollout
             _w = replay_workers()
             if _w > 1 and len(train_tasks) > 1:
