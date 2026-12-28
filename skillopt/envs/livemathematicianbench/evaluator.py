@@ -34,7 +34,8 @@ def normalize_label(text: str) -> str:
 # Labels that are also English words, so an unmarked one may just start a sentence.
 _WORD_LABELS = {"A", "I"}
 _LABEL_FOLLOWUP_RE = re.compile(r"(?:is|because|since)\b|[-\u2013\u2014]", re.IGNORECASE)
-_SECOND_LABEL_RE = re.compile(r"(?:or|and)\s+(\S+)", re.IGNORECASE)
+# Only an uppercase letter standing alone is a label here: "B or a similar choice" has the word "a".
+_SECOND_LABEL_RE = re.compile(r"(?i:or|and)\s+[(\[*]*([A-Z])[)\].:*,;?!]*(?!\S)")
 
 
 def _leading_label(answer: str, choices: list[dict]) -> str:
@@ -52,7 +53,7 @@ def _leading_label(answer: str, choices: list[dict]) -> str:
 
     # "A or B" does not commit to a choice.
     second = _SECOND_LABEL_RE.match(rest)
-    if second and normalize_label(second.group(1)) in texts.keys() - {label}:
+    if second and second.group(1) in texts.keys() - {label}:
         return ""
     # "A finite group ..." and "I think ..." start with a word, not a label.
     if label in _WORD_LABELS and first.isalpha() and not _LABEL_FOLLOWUP_RE.match(rest):

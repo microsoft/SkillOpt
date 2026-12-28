@@ -90,7 +90,7 @@ def test_leading_word_is_not_read_as_a_choice(response, word):
     assert evaluate(response, correct, GROUP_CHOICES)["em"] == 0.0
 
 
-@pytest.mark.parametrize("response", ["<answer>A or B</answer>", "<answer>(A) or (B)</answer>", "<answer>B and A</answer>"])
+@pytest.mark.parametrize("response", ["<answer>A or B</answer>", "<answer>(A) or (B)</answer>", "<answer>B and A</answer>", "<answer>B or A?</answer>"])
 def test_answer_naming_two_choices_is_not_scored_correct(response):
     assert evaluate(response, GROUP_CHOICES[0], GROUP_CHOICES)["em"] == 0.0
     assert evaluate(response, GROUP_CHOICES[1], GROUP_CHOICES)["em"] == 0.0
@@ -114,4 +114,16 @@ def test_label_a_followed_by_text_is_scored_correct(response):
 
 @pytest.mark.parametrize("response", ["<answer>B 3</answer>", "<answer>**B** 3</answer>", "<answer>B is correct</answer>"])
 def test_unpunctuated_label_followed_by_text_is_scored_correct(response):
+    assert evaluate(response, CHOICES[1], CHOICES)["em"] == 1.0
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        "<answer>B or a similar choice</answer>",
+        "<answer>B and a short proof</answer>",
+        "<answer>(B) and a short proof</answer>",
+    ],
+)
+def test_the_word_a_after_a_label_is_not_a_second_choice(response):
     assert evaluate(response, CHOICES[1], CHOICES)["em"] == 1.0
