@@ -180,6 +180,12 @@ All notable changes to SkillOpt are documented here. This project adheres to
   configured `val_fraction` and `test_fraction`. It used the default
   validation fraction and held out no test slice whatever the config said.
   An out-of-range fraction is now an error on this path too.
+- Appendix notes in a second appendix block are kept.
+  `extract_appendix_notes` read only the first `<!-- APPENDIX_START -->` /
+  `<!-- APPENDIX_END -->` pair, but `append_to_appendix_field` removes every
+  pair and writes one block back, so the notes in any later block were dropped
+  on the next append. Notes are now read from every block, and the merged
+  result is deduplicated as before.
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.
