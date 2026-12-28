@@ -65,11 +65,16 @@ def test_webui_reads_the_training_output(project, monkeypatch):
     assert not manager.running
 
 
-def test_mcp_tool_passes_arguments_and_output(project, monkeypatch, capsys):
+@pytest.fixture
+def server():
     path = ROOT / "plugins" / "copilot" / "skillopt" / "mcp_server.py"
     spec = importlib.util.spec_from_file_location("skillopt_mcp_server_test", path)
-    server = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(server)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_mcp_tool_passes_arguments_and_output(server, project, monkeypatch, capsys):
     monkeypatch.setattr(server, "REPO_ROOT", str(project))
     request = {
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -82,3 +87,13 @@ def test_mcp_tool_passes_arguments_and_output(project, monkeypatch, capsys):
 
     response = json.loads(capsys.readouterr().out)
     assert response["result"]["content"][0]["text"] == OUTPUT
+
+
+def test_mcp_server_survives_an_invalid_byte(server, monkeypatch, capsys):
+    ping = b'{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n'
+    stdin = io.TextIOWrapper(io.BytesIO(b"\xe9{\n" + ping), encoding="utf-8", errors="surrogateescape")
+    monkeypatch.setattr(sys, "stdin", stdin)
+
+    server.main()
+
+    assert json.loads(capsys.readouterr().out) == {"jsonrpc": "2.0", "id": 1, "result": {}}
