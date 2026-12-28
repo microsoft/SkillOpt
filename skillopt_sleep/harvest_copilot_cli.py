@@ -14,6 +14,7 @@ opened read-only. A harvest must never block or corrupt an in-flight session.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -66,7 +67,7 @@ def _ro_uri(path: str) -> str:
 
 
 def _norm_ts(value: Any) -> str:
-    """Normalize ``YYYY-MM-DD HH:MM:SS`` (SQLite UTC) to ISO ``...Z`` form.
+    """Normalize ``YYYY-MM-DD HH:MM:SS[.fff]`` (SQLite UTC) to ISO ``...Z`` form.
 
     The Copilot CLI store uses a space separator, but the shared
     :func:`_is_headless_replay` duration heuristic strptimes a ``T``-separated
@@ -77,7 +78,7 @@ def _norm_ts(value: Any) -> str:
     v = value.strip()
     if len(v) >= 19 and v[10] == " ":
         v = v[:10] + "T" + v[11:]
-        if len(v) == 19:
+        if not re.search(r"(?:[Zz]|[+-]\d\d:?\d\d)$", v[19:]):
             v += "Z"
     return v
 
