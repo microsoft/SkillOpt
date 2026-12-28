@@ -34,7 +34,12 @@ from typing import Any, Dict
 
 from skillopt_sleep.backend import CursorBackendError
 from skillopt_sleep.config import ConfigError, load_config
-from skillopt_sleep.cycle import _one_line_display_text, _resolve_split_fractions, run_sleep_cycle
+from skillopt_sleep.cycle import (
+    _one_line_display_text,
+    _report_score,
+    _resolve_split_fractions,
+    run_sleep_cycle,
+)
 from skillopt_sleep.harvest import format_harvest_note
 from skillopt_sleep.harvest_sources import harvest_for_config, normalize_transcript_source
 from skillopt_sleep.mine import mine
@@ -268,6 +273,9 @@ def cmd_run(args, dry: bool = False) -> int:
                 dry=dry,
             )
         outcome = run_sleep_cycle(cfg, seed_tasks=tasks, dry_run=dry)
+    except ConfigError as exc:
+        _print_run_failure(args, "configuration_error", exc)
+        return 2
     except CursorBackendError as exc:
         _print_run_failure(args, "backend_failed", exc)
         return 1
@@ -288,7 +296,7 @@ def _print_run_report(outcome, args, task_meta: Dict[str, Any]) -> None:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print(f"[sleep] night {rep.night}: {rep.n_sessions} sessions -> {rep.n_tasks} tasks")
-        print(f"[sleep] held-out {rep.baseline_score:.3f} -> {rep.candidate_score:.3f} "
+        print(f"[sleep] held-out {_report_score(rep.baseline_score)} -> {_report_score(rep.candidate_score)} "
               f"=> {rep.gate_action} (accepted={rep.accepted})")
         for e in rep.edits:
             print(

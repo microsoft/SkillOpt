@@ -1657,7 +1657,8 @@ class TestCodexBackend(unittest.TestCase):
 
             return Proc()
 
-        backend = CodexCliBackend(codex_path="codex")
+        with mock.patch.dict(os.environ, {"SKILLOPT_SLEEP_CODEX_TIMEOUT_ATTEMPTS": "3"}):
+            backend = CodexCliBackend(codex_path="codex")
         with mock.patch("skillopt_sleep.backend.subprocess.run", side_effect=fake_run), \
              mock.patch("time.sleep", lambda *_a, **_k: None):
             out = backend._call("hello")
@@ -3283,9 +3284,7 @@ class TestDiagnosticsRedaction(unittest.TestCase):
         """The codex auth-error log line (a secondary on-disk sink when a file
         log handler is attached) must not emit the raw stderr token verbatim."""
         from skillopt_sleep.backend import CodexCliBackend
-        be = CodexCliBackend.__new__(CodexCliBackend)  # no __init__ side effects
-        be.timeout = 1
-        be._AUTH_MARKERS = CodexCliBackend._AUTH_MARKERS
+        be = CodexCliBackend(codex_path="codex", timeout=1)
         secret = "sk-LOGLEAK0011223344aa"
         calls = {"n": 0}
 

@@ -21,6 +21,7 @@ from typing import List, Optional, Tuple
 from skillopt_sleep.backend import Backend, _extract_json
 from skillopt_sleep.gate import select_gate_score
 from skillopt_sleep.replay import replay_one
+from skillopt_sleep.replay_config import workers as replay_workers
 from skillopt_sleep.types import (
     EditRecord,
     ReplayResult,
@@ -73,25 +74,25 @@ def multi_rollout(
     phase's dominant cost). ``workers`` defaults to the SKILLOPT_SLEEP_WORKERS
     env (capped at k); set to 1 to force serial (used by the mock tests).
     """
-    import os
     rs = RolloutSet(task=task)
     k = max(1, k)
     if workers <= 0:
-        try:
-            workers = int(os.environ.get("SKILLOPT_SLEEP_WORKERS", "1"))
-        except ValueError:
-            workers = 1
+        workers = replay_workers()
     workers = max(1, min(workers, k))
     if workers == 1:
         for i in range(k):
-            rs.attempts.append(replay_one(backend, task, skill, memory, sample_id=i))
+            result = replay_one(backend, task, skill, memory, sample_id=i)
+            if not result.timeout_excluded:
+                rs.attempts.append(result)
         return rs
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=workers) as ex:
         futs = [ex.submit(replay_one, backend, task, skill, memory, sample_id=i)
                 for i in range(k)]
         for f in futs:
-            rs.attempts.append(f.result())
+            result = f.result()
+            if not result.timeout_excluded:
+                rs.attempts.append(result)
     return rs
 
 

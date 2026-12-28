@@ -10,9 +10,11 @@ self-reported tool call.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import List, Tuple
 
-from skillopt_sleep.backend import Backend, call_attempt_with_tools
+from skillopt_sleep.backend import Backend, ReplayTimeout, call_attempt_with_tools
+from skillopt_sleep.replay_config import workers as replay_workers
 from skillopt_sleep.types import ReplayResult, TaskRecord
 
 
@@ -42,12 +44,16 @@ def replay_one(backend: Backend, task: TaskRecord, skill: str, memory: str,
     # the call-local cost; snapshot the total before the attempt for them.
     token_delta_fn = getattr(backend, "token_delta", None)
     tokens_before = None if token_delta_fn is not None else backend.tokens_used()
-    if tools:
-        response, tools_called = call_attempt_with_tools(
-            backend, task, skill, memory, tools, sample_id=sample_id
-        )
-    else:
-        response = backend.attempt(task, skill, memory, sample_id=sample_id)
+    timeout = None
+    try:
+        if tools:
+            response, tools_called = call_attempt_with_tools(
+                backend, task, skill, memory, tools, sample_id=sample_id
+            )
+        else:
+            response = backend.attempt(task, skill, memory, sample_id=sample_id)
+    except ReplayTimeout as exc:
+        response, timeout = "", exc
     latency_ms = (time.time() - t0) * 1000.0
     # Call-local token accounting: prefer the backend's per-call delta. For
     # CliBackend - and for a DualBackend whose target has one - that delta lives
@@ -70,7 +76,8 @@ def replay_one(backend: Backend, task: TaskRecord, skill: str, memory: str,
             tokens = (len(skill) + len(memory) + len(task.intent) + len(response)) // 4
 
     # rule judges may need the detected tool calls; score locally when possible
-    if task.reference_kind == "rule" and task.judge:
+    local_rule = task.reference_kind == "rule" and bool(task.judge)
+    if timeout is None and local_rule:
         from skillopt_sleep.judges import score_rule_judge_with_feedback
         # Tool tasks went through attempt_with_tools, which measured the calls
         # (the default marker fallback converts markers there), so the
@@ -78,8 +85,16 @@ def replay_one(backend: Backend, task: TaskRecord, skill: str, memory: str,
         hard, soft, rationale, optimizer_feedback = score_rule_judge_with_feedback(
             task.judge, response, tools_called, verified_tools=bool(tools)
         )
-    else:
-        hard, soft, rationale = backend.judge(task, response)
+    elif timeout is None:
+        try:
+            hard, soft, rationale = backend.judge(task, response)
+        except ReplayTimeout as exc:
+            timeout = exc
+    if timeout is not None:
+        hard = soft = timeout.score if timeout.score is not None else 0.0
+        rationale = str(timeout)
+        optimizer_feedback = ""
+    elif not local_rule:
         # Backend judge rationales are audit evidence and may contain provider
         # or grader implementation details. Keep the optimizer channel generic
         # for non-rule judges unless a future typed safe-feedback API exists.
@@ -89,6 +104,7 @@ def replay_one(backend: Backend, task: TaskRecord, skill: str, memory: str,
             else ""
         )
 
+    excluded = timeout is not None and timeout.score is None
     ev = getattr(backend, "evidence", None)
     if ev is not None:
         # One scored-attempt record per (phase, task): the task->score link of
@@ -97,12 +113,15 @@ def replay_one(backend: Backend, task: TaskRecord, skill: str, memory: str,
                phase=getattr(backend, "evidence_phase", ""),
                task_id=task.id, split=task.split, origin=task.origin,
                reference_kind=task.reference_kind, sample_id=sample_id,
-               hard=float(hard), soft=float(soft), why=rationale or "",
+               hard=None if excluded else float(hard), soft=None if excluded else float(soft),
+               timeout_excluded=excluded, why=rationale or "",
                response_head=(response or "")[:400], tools_called=tools_called,
                tokens=int(tokens), latency_ms=round(latency_ms, 1))
 
     return ReplayResult(
         id=task.id,
+        timed_out=timeout is not None,
+        timeout_excluded=excluded,
         hard=float(hard),
         soft=float(soft),
         response=response,
@@ -114,10 +133,6 @@ def replay_one(backend: Backend, task: TaskRecord, skill: str, memory: str,
         latency_ms=round(latency_ms, 1),
         optimizer_feedback=(optimizer_feedback if hard < 1.0 else ""),
     )
-
-
-import os
-from concurrent.futures import ThreadPoolExecutor
 
 
 def replay_batch(
@@ -159,7 +174,7 @@ def replay_batch(
     accounting has to be exact.
     """
     if workers <= 0:
-        workers = int(os.environ.get("SKILLOPT_SLEEP_WORKERS", "1") or "1")
+        workers = replay_workers()
     if workers <= 1 or len(tasks) <= 1:
         return [(t, replay_one(backend, t, skill, memory)) for t in tasks]
     results: List = [None] * len(tasks)
@@ -173,6 +188,7 @@ def replay_batch(
 
 
 def aggregate_scores(pairs: List[Tuple[TaskRecord, ReplayResult]]) -> Tuple[float, float]:
+    pairs = [(t, r) for t, r in pairs if not r.timeout_excluded]
     if not pairs:
         return 0.0, 0.0
     hard = sum(r.hard for _t, r in pairs) / len(pairs)

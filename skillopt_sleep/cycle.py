@@ -24,7 +24,7 @@ from skillopt_sleep import evidence
 from skillopt_sleep.backend import Backend, CursorBackendError, build_backend
 from skillopt_sleep.budget import Budget
 from skillopt_sleep.config import DEFAULTS, SleepConfig, load_config
-from skillopt_sleep.consolidate import BUDGET_EXHAUSTED, run_edit_ablations
+from skillopt_sleep.consolidate import BUDGET_EXHAUSTED, NO_VALIDATION_SCORES, run_edit_ablations
 from skillopt_sleep.dream import dream_consolidate
 from skillopt_sleep.evidence import EvidenceLog
 from skillopt_sleep.handoff_backend import PendingCalls
@@ -42,6 +42,7 @@ from skillopt_sleep.multi_skill import (
     skill_group_reports,
 )
 from skillopt_sleep.replay import aggregate_scores, replay_batch
+from skillopt_sleep.replay_config import workers as replay_workers
 from skillopt_sleep.skill_resolver import resolve_skill, skill_search_roots
 from skillopt_sleep.staging import (
     SkillProposal,
@@ -425,7 +426,7 @@ def _render_report_md(report: SleepReport, cfg: SleepConfig) -> str:
     replay = _markdown_text(cfg.get("replay_mode"))
     gate_action = _markdown_text(report.gate_action)
     # A consolidation skipped on budget measured nothing; show no score.
-    measured = report.gate_action != BUDGET_EXHAUSTED
+    measured = report.gate_action not in (BUDGET_EXHAUSTED, NO_VALIDATION_SCORES)
     baseline_score = report.baseline_score if measured else None
     candidate_score = report.candidate_score if measured else None
     lines = [
@@ -789,6 +790,7 @@ def run_sleep_cycle(
     # Checked before the night writes anything (state, staging dir, evidence).
     harvest_source = normalize_transcript_source(cfg.get("transcript_source"))
     budget = _night_token_budget(cfg)
+    replay_workers()  # Validate before starting any paid mining calls.
     state = SleepState.load(cfg.state_path)
     project = _project_paths(cfg)
 
@@ -1071,7 +1073,7 @@ def run_sleep_cycle(
     budget_skipped.extend(getattr(result, "budget_skipped", []))
     # When the budget was spent before consolidation, nothing was replayed or
     # scored; keep zero placeholders out of state history and diagnostics.
-    scores_measured = result.gate_action != BUDGET_EXHAUSTED
+    scores_measured = result.gate_action not in (BUDGET_EXHAUSTED, NO_VALIDATION_SCORES)
     # archive tonight's real (non-dream) tasks so future nights can recall them
     state.add_to_archive([t.to_dict() for t in tasks if t.origin != "dream"])
     _progress(
@@ -1081,9 +1083,9 @@ def run_sleep_cycle(
         + (f" unmatched={len(result.unmatched_edits)}" if result.unmatched_edits else ""),
     )
 
-    report.n_replayed = len(tasks) if scores_measured else 0
-    report.baseline_score = result.baseline_score
-    report.candidate_score = result.candidate_score
+    report.n_replayed = 0 if result.gate_action == BUDGET_EXHAUSTED else len(tasks)
+    report.baseline_score = None if result.gate_action == NO_VALIDATION_SCORES else result.baseline_score
+    report.candidate_score = None if result.gate_action == NO_VALIDATION_SCORES else result.candidate_score
     report.accepted = result.accepted
     report.gate_action = result.gate_action
     report.holdout_leaked = getattr(result, "holdout_leaked", False)
@@ -1111,9 +1113,11 @@ def run_sleep_cycle(
         final_memory = result.new_memory if result.accepted else memory
         test_pairs = replay_batch(backend, test_tasks, final_skill, final_memory)
         test_hard, test_soft = aggregate_scores(test_pairs)
+        n_scored = sum(not r.timeout_excluded for _, r in test_pairs)
         ev.log("test", "held_out_score", night=night,
-               n_test=len(test_tasks),
-               hard=round(test_hard, 4), soft=round(test_soft, 4),
+               n_test=len(test_tasks), n_scored=n_scored,
+               hard=round(test_hard, 4) if n_scored else None,
+               soft=round(test_soft, 4) if n_scored else None,
                accepted=result.accepted, gate_action=result.gate_action)
 
     # ── 4b. optional per-skill group reporting ───────────────────────────
