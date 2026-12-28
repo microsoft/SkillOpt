@@ -413,8 +413,9 @@ def handle(req: object):
 
 def main() -> int:
     # MCP messages are UTF-8, but on Windows stdin uses the ANSI code page.
+    # An invalid byte must not stop the server.
     if hasattr(sys.stdin, "reconfigure"):
-        sys.stdin.reconfigure(encoding="utf-8")
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     for line in sys.stdin:
         line = line.strip()
         if not line:

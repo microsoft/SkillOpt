@@ -63,13 +63,17 @@ def test_status_prints_the_report_to_a_pipe(project):
     assert "candidate — rejected (0.000 → 0.000)" in result.stdout
 
 
-@pytest.mark.parametrize("plugin", ["copilot", "devin"])
-def test_mcp_server_passes_the_project_and_the_report(plugin, project, monkeypatch, capsys):
-    path = ROOT / "plugins" / plugin / "mcp_server.py"
-    spec = importlib.util.spec_from_file_location(f"{plugin}_mcp_server_test", path)
-    server = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, spec.name, server)
-    spec.loader.exec_module(server)
+@pytest.fixture(params=["copilot", "devin"])
+def server(request, monkeypatch):
+    path = ROOT / "plugins" / request.param / "mcp_server.py"
+    spec = importlib.util.spec_from_file_location(f"{request.param}_mcp_server_test", path)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_mcp_server_passes_the_project_and_the_report(server, project, monkeypatch, capsys):
     request = {
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": {"name": "sleep_status", "arguments": {"project": str(project)}},
@@ -84,3 +88,15 @@ def test_mcp_server_passes_the_project_and_the_report(plugin, project, monkeypat
     assert not result["isError"], text
     assert f"[sleep] project: {project}\n" in text
     assert "candidate — rejected (0.000 → 0.000)" in text
+
+
+def test_mcp_server_survives_an_invalid_byte(server, monkeypatch, capsys):
+    ping = b'{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n'
+    stdin = io.TextIOWrapper(io.BytesIO(b"\xe9{\n" + ping), encoding="utf-8", errors="surrogateescape")
+    monkeypatch.setattr(sys, "stdin", stdin)
+
+    server.main()
+
+    error, pong = map(json.loads, capsys.readouterr().out.splitlines())
+    assert error["error"]["message"] == "parse error"
+    assert pong == {"jsonrpc": "2.0", "id": 1, "result": {}}
