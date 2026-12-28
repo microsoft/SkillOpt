@@ -244,9 +244,11 @@ def cmd_run(args, dry: bool = False) -> int:
         tasks, task_meta = load_tasks_file(args.tasks_file)
     cfg = _cfg_from_args(args, task_meta=task_meta)
     if getattr(args, "tasks_file", ""):
+        val_fraction, test_fraction = _resolve_split_fractions(cfg)
         tasks, task_meta = load_tasks_file(
             args.tasks_file,
-            holdout_fraction=cfg.get("holdout_fraction", 0.34),
+            holdout_fraction=val_fraction,
+            test_fraction=test_fraction,
             seed=cfg.get("seed", 42),
         )
         if cfg.get("backend", "mock") != "mock" and task_meta.get("reviewed") is not True:
@@ -517,9 +519,11 @@ def _run_handoff(cfg, args, *, seed_tasks, task_meta: Dict[str, Any], dry: bool)
     if tasks is None:
         snapshot = os.path.join(hdir, "tasks.json")
         if os.path.exists(snapshot):
+            val_fraction, test_fraction = _resolve_split_fractions(cfg)
             tasks, _meta = load_tasks_file(
                 snapshot,
-                holdout_fraction=cfg.get("holdout_fraction", 0.34),
+                holdout_fraction=val_fraction,
+                test_fraction=test_fraction,
                 seed=cfg.get("seed", 42),
             )
         else:

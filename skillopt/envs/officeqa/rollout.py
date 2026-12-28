@@ -249,7 +249,9 @@ def _extract_search_queries(text: str) -> list[str]:
     if not parsed_queries:
         raw_lines = [line.strip(" -*\t\r\n\"'") for line in raw.splitlines()]
         parsed_queries = [line for line in raw_lines if line]
-    if len(parsed_queries) <= 1 and parsed_queries:
+    # Split a single plain-text query at ; or , only. A JSON list or dict is an
+    # explicit choice of queries, so its items are kept exactly as written.
+    if parsed is None and len(parsed_queries) <= 1 and parsed_queries:
         multi = [part.strip(" \"'") for part in re.split(r"[;,]", parsed_queries[0]) if part.strip(" \"'")]
         if len(multi) > 1:
             parsed_queries = multi
@@ -424,7 +426,10 @@ def _run_custom_search_process(
         response = message.content or ""
         final_response = response
         last_response_metadata = _message_debug_metadata(message)
-        messages.append({"role": "assistant", "content": response})
+        assistant_message = {"role": "assistant", "content": response}
+        if get_target_backend() == "minimax_chat" and getattr(message, "reasoning_content", None) is not None:
+            assistant_message["reasoning_content"] = message.reasoning_content
+        messages.append(assistant_message)
         message_event = {"type": "message", "turn": turn, "content": response}
         if last_response_metadata:
             message_event["response_metadata"] = last_response_metadata
@@ -710,6 +715,8 @@ def process_one(
                 response = message.content or ""
                 final_response = response
                 assistant_message = {"role": "assistant", "content": response}
+                if get_target_backend() == "minimax_chat" and getattr(message, "reasoning_content", None) is not None:
+                    assistant_message["reasoning_content"] = message.reasoning_content
                 if getattr(message, "tool_calls", None):
                     assistant_message["tool_calls"] = [tool_call.model_dump(mode="json") for tool_call in message.tool_calls]
                 messages.append(assistant_message)
