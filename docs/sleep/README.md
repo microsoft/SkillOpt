@@ -195,28 +195,19 @@ than reusing raw judge rationale.
 Put the following settings in `.env` at the root of the **SkillOpt checkout**.
 The Sleep runner reads them automatically even when the target project is
 elsewhere. Existing process environment variables take precedence. Sleep reads
-only these four keys, without executing the file or exporting its contents.
+only these three keys, without executing the file or exporting its contents.
 
 | Setting | Default without configuration | Example in [.env.example](../../.env.example) |
 | --- | --- | --- |
 | `SKILLOPT_SLEEP_CODEX_TIMEOUT_SECONDS` | 240 | 900 |
 | `SKILLOPT_SLEEP_CODEX_TIMEOUT_ATTEMPTS` | 3 | 1 |
 | `SKILLOPT_SLEEP_WORKERS` | 1 | 2 |
-| `SKILLOPT_SLEEP_TIMEOUT_SCORE` | 0 | exclude |
 
-The first three settings take positive integers. The timeout applies to each
+All three settings take positive integers. The timeout applies to each
 Codex CLI process, including task extraction, tool runs and judging. Attempts
 include the first invocation. A value of 1 disables retries after a timeout.
 Other transient failures keep their own retry policy. Workers limit concurrent
 task replays and dream rollouts. Session extraction remains sequential.
-
-A timeout score from 0 to 1 sets both hard and soft scores after the last
-attempt. With `exclude`, timed-out attempts provide no feedback for learning.
-If either version times out on a validation task, the gate omits that task
-from both means and marks it `excluded_timeout` in the report. The gate cannot
-approve an edit without a comparable task. A final comparison with no scores
-returns `no_validation_scores`. A timeout on the retained version reuses the
-completed validation pass to avoid another round of retries.
 
 ## How to use it
 

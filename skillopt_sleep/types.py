@@ -123,8 +123,6 @@ class ReplayResult:
     # evidence for audit/debugging; they may contain regexes or other grader
     # implementation details and must not be used as learning context.
     optimizer_feedback: str = ""
-    timed_out: bool = False
-    timeout_excluded: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -205,8 +203,8 @@ class SleepReport:
     n_sessions: int = 0
     n_tasks: int = 0
     n_replayed: int = 0
-    baseline_score: float | None = 0.0
-    candidate_score: float | None = 0.0
+    baseline_score: float = 0.0
+    candidate_score: float = 0.0
     accepted: bool = False
     gate_action: str = ""
     # True when the gate's validation slice was not disjoint from the tasks the

@@ -81,18 +81,14 @@ def multi_rollout(
     workers = max(1, min(workers, k))
     if workers == 1:
         for i in range(k):
-            result = replay_one(backend, task, skill, memory, sample_id=i)
-            if not result.timeout_excluded:
-                rs.attempts.append(result)
+            rs.attempts.append(replay_one(backend, task, skill, memory, sample_id=i))
         return rs
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=workers) as ex:
         futs = [ex.submit(replay_one, backend, task, skill, memory, sample_id=i)
                 for i in range(k)]
         for f in futs:
-            result = f.result()
-            if not result.timeout_excluded:
-                rs.attempts.append(result)
+            rs.attempts.append(f.result())
     return rs
 
 

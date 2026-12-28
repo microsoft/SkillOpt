@@ -11,7 +11,6 @@ KEYS = (
     "SKILLOPT_SLEEP_CODEX_TIMEOUT_SECONDS",
     "SKILLOPT_SLEEP_CODEX_TIMEOUT_ATTEMPTS",
     "SKILLOPT_SLEEP_WORKERS",
-    "SKILLOPT_SLEEP_TIMEOUT_SCORE",
 )
 
 
@@ -50,17 +49,8 @@ def workers() -> int:
     return _positive(_settings(), "SKILLOPT_SLEEP_WORKERS", 1)
 
 
-def codex_settings() -> tuple[int, int, float | None]:
+def codex_settings() -> tuple[int, int]:
     values = _settings()
     timeout = _positive(values, "SKILLOPT_SLEEP_CODEX_TIMEOUT_SECONDS", 240)
     attempts = _positive(values, "SKILLOPT_SLEEP_CODEX_TIMEOUT_ATTEMPTS", 3)
-    raw = values.get("SKILLOPT_SLEEP_TIMEOUT_SCORE", "").strip().lower() or "0"
-    if raw == "exclude":
-        return timeout, attempts, None
-    try:
-        score = float(raw)
-    except ValueError:
-        score = float("nan")
-    if not 0 <= score <= 1:
-        raise ConfigError("SKILLOPT_SLEEP_TIMEOUT_SCORE must be 'exclude' or a number from 0 to 1")
-    return timeout, attempts, score
+    return timeout, attempts

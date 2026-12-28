@@ -34,12 +34,7 @@ from typing import Any, Dict
 
 from skillopt_sleep.backend import CursorBackendError
 from skillopt_sleep.config import ConfigError, load_config
-from skillopt_sleep.cycle import (
-    _one_line_display_text,
-    _report_score,
-    _resolve_split_fractions,
-    run_sleep_cycle,
-)
+from skillopt_sleep.cycle import _one_line_display_text, _resolve_split_fractions, run_sleep_cycle
 from skillopt_sleep.harvest import format_harvest_note
 from skillopt_sleep.harvest_sources import harvest_for_config, normalize_transcript_source
 from skillopt_sleep.mine import mine
@@ -296,7 +291,7 @@ def _print_run_report(outcome, args, task_meta: Dict[str, Any]) -> None:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print(f"[sleep] night {rep.night}: {rep.n_sessions} sessions -> {rep.n_tasks} tasks")
-        print(f"[sleep] held-out {_report_score(rep.baseline_score)} -> {_report_score(rep.candidate_score)} "
+        print(f"[sleep] held-out {rep.baseline_score:.3f} -> {rep.candidate_score:.3f} "
               f"=> {rep.gate_action} (accepted={rep.accepted})")
         for e in rep.edits:
             print(

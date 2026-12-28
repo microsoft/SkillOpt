@@ -1671,14 +1671,6 @@ def resolve_codex_path(explicit: str = "") -> str:
     return "codex"
 
 
-class ReplayTimeout(TimeoutError):
-    """A Codex replay or judge exhausted its per-call timeout attempts."""
-
-    def __init__(self, message: str, score: Optional[float]) -> None:
-        super().__init__(message)
-        self.score = score
-
-
 class CodexCliBackend(CliBackend):
     """Drives the real Codex CLI: `codex exec -o <file>` for clean output."""
 
@@ -1701,7 +1693,7 @@ class CodexCliBackend(CliBackend):
         sandbox: str = "read-only",
         project_dir: str = "",
     ) -> None:
-        seconds, self.timeout_attempts, self.timeout_score = codex_settings()
+        seconds, self.timeout_attempts = codex_settings()
         super().__init__(model=model or os.environ.get("SKILLOPT_SLEEP_CODEX_MODEL", ""),
                          timeout=seconds if timeout is None else timeout)
         self.codex_path = resolve_codex_path(codex_path)
@@ -1709,14 +1701,6 @@ class CodexCliBackend(CliBackend):
         self.project_dir = (
             os.path.abspath(os.path.expanduser(project_dir)) if project_dir else ""
         )
-
-    def _cached_call(self, key: str, prompt: str, *, max_tokens: int = 1024) -> str:
-        # A cache hit or a concurrent worker's success wins over a local timeout.
-        self._thread_local.timeout_error = None
-        out = super()._cached_call(key, prompt, max_tokens=max_tokens)
-        if not out and self._thread_local.timeout_error:
-            raise ReplayTimeout(self._thread_local.timeout_error, self.timeout_score)
-        return out
 
     def _call_once(self, prompt: str, *, max_tokens: int = 1024) -> str:
         """One codex exec attempt: returns the response text, or "" on
@@ -1754,8 +1738,8 @@ class CodexCliBackend(CliBackend):
                     input=prompt,
                 )
             except subprocess.TimeoutExpired:
-                self._thread_local.timeout_error = f"codex exec timed out after {self.timeout}s"
-                self.last_call_error = self._thread_local.timeout_error
+                self._thread_local.timed_out = True
+                self.last_call_error = f"codex exec timed out after {self.timeout}s"
                 return ""
             except Exception as exc:
                 self.last_call_error = f"codex exec failed: {exc}"
@@ -1812,11 +1796,11 @@ class CodexCliBackend(CliBackend):
         transient_limit = 3 if retries is None else max(1, retries)
         for attempt in range(max(timeout_limit, transient_limit)):
             self.last_call_error = ""
-            self._thread_local.timeout_error = None
+            self._thread_local.timed_out = False
             out = self._call_once(prompt, max_tokens=max_tokens)
             if out:
                 return out
-            limit = timeout_limit if self._thread_local.timeout_error else transient_limit
+            limit = timeout_limit if self._thread_local.timed_out else transient_limit
             err = self.last_call_error or ""
             if any(m in err for m in self._AUTH_MARKERS):
                 from skillopt_sleep.staging import redact_secrets
@@ -1832,12 +1816,12 @@ class CodexCliBackend(CliBackend):
 
     def attempt_with_tools(self, task, skill, memory, tools, sample_id: int = 0):
         # Recreate the sandbox on retries so a partial output or tool log cannot leak.
-        for attempt in range(self.timeout_attempts):
-            try:
-                return self._tool_attempt(task, skill, memory, tools, sample_id)
-            except ReplayTimeout:
-                if attempt + 1 == self.timeout_attempts:
-                    raise
+        for _ in range(self.timeout_attempts):
+            self._thread_local.timed_out = False
+            result = self._tool_attempt(task, skill, memory, tools, sample_id)
+            if not self._thread_local.timed_out:
+                break
+        return result
 
     def _tool_attempt(self, task, skill, memory, tools, sample_id):
         # Each call starts a fresh, uncached agent process, so every call is
@@ -1923,9 +1907,8 @@ class CodexCliBackend(CliBackend):
                     input=prompt,
                 )
             except subprocess.TimeoutExpired:
-                message = f"codex exec (tools) timed out after {self.timeout}s"
-                self.last_call_error = message
-                raise ReplayTimeout(message, self.timeout_score) from None
+                self._thread_local.timed_out = True
+                self.last_call_error = f"codex exec (tools) timed out after {self.timeout}s"
             except Exception as exc:  # noqa: BLE001
                 self.last_call_error = f"codex exec (tools) failed: {exc}"
             resp = ""

@@ -36,7 +36,6 @@ _HAVE_REPO_GATE = True
 # gate_action of an epoch that never ran because the token budget was spent.
 # Its scores were not measured, so callers must not report them as results.
 BUDGET_EXHAUSTED = "budget_exhausted"
-NO_VALIDATION_SCORES = "no_validation_scores"
 
 
 def _finite_score(value: float) -> float | None:
@@ -143,36 +142,13 @@ def _holdout_detail(pairs: List[Tuple[TaskRecord, ReplayResult]]) -> List[dict]:
         out.append({
             "id": t.id,
             "reference_kind": t.reference_kind,
-            "hard": None if r.timeout_excluded else r.hard,
-            "soft": None if r.timeout_excluded else r.soft,
-            "timeout_excluded": r.timeout_excluded,
+            "hard": r.hard,
+            "soft": r.soft,
             "response_len": len(resp),
             "response_head": resp[:200],
             "why": (r.fail_reason or r.judge_rationale or "")[:200],
         })
     return out
-
-
-def _paired_scores(
-    baseline: List[Tuple[TaskRecord, ReplayResult]],
-    candidate: List[Tuple[TaskRecord, ReplayResult]],
-) -> Tuple[Tuple[float, float], Tuple[float, float], bool]:
-    """Compare the same task occurrences, including when IDs repeat.
-
-    replay_batch preserves input order. If a timeout removes every pair, the
-    zero placeholders cannot authorize a change and the report shows no score.
-    """
-    if not any(r.timeout_excluded for pairs in (baseline, candidate) for _, r in pairs):
-        return aggregate_scores(baseline), aggregate_scores(candidate), True
-    common = [
-        (left, right) for left, right in zip(baseline, candidate, strict=True)
-        if not left[1].timeout_excluded and not right[1].timeout_excluded
-    ]
-    return (
-        aggregate_scores([left for left, _ in common]),
-        aggregate_scores([right for _, right in common]),
-        bool(common),
-    )
 
 
 def _task_deltas(
@@ -197,16 +173,6 @@ def _task_deltas(
 
     out: List[dict] = []
     for task, baseline, candidate in zip(tasks, aligned_results(baseline_pairs), aligned_results(candidate_pairs)):
-        if (baseline and baseline.timeout_excluded) or (candidate and candidate.timeout_excluded):
-            out.append({
-                "task_id": task.id,
-                "tags": list(task.tags or []),
-                "baseline_score": None,
-                "candidate_score": None,
-                "status": "excluded_timeout",
-                "scores_are_finite": False,
-            })
-            continue
         baseline_score = (
             select_gate_score(baseline.hard, baseline.soft, metric, mixed_weight)
             if baseline is not None
@@ -431,7 +397,6 @@ def consolidate(
     # ── reflect over TRAIN-split failures/successes ───────────────────────
     evlog.set_phase(backend, "train")
     train_pairs = replay_batch(backend, train_tasks, skill, memory)
-    train_pairs = [(t, r) for t, r in train_pairs if not r.timeout_excluded]
     failures = [(t, r) for (t, r) in train_pairs if r.hard < 1.0]
     successes = [(t, r) for (t, r) in train_pairs if r.hard >= 1.0]
 
@@ -609,7 +574,7 @@ def consolidate(
         return budget_spent
 
     def _gate_apply(doc: str, edits: List[EditRecord], which: str) -> str:
-        nonlocal cand_skill, cand_memory, current_pairs
+        nonlocal cand_skill, cand_memory, base_score, current_pairs
         nonlocal all_applied, all_rejected
         if ev is not None:
             ev.log("reflect", "edits_returned", target=which,
@@ -636,8 +601,7 @@ def consolidate(
         trial_memory = new_doc if which == "memory" else cand_memory
         evlog.set_phase(backend, f"gate_trial:{which}")
         pairs = replay_batch(backend, val_tasks, trial_skill, trial_memory)
-        (prior_h, prior_s), (h, s), measured = _paired_scores(current_pairs, pairs)
-        trial_base_score = select_gate_score(prior_h, prior_s, gate_metric, gate_mixed_weight)
+        h, s = aggregate_scores(pairs)
         cand_score = select_gate_score(h, s, gate_metric, gate_mixed_weight)
         task_deltas = _task_deltas(
             val_tasks, current_pairs, pairs, gate_metric, gate_mixed_weight
@@ -646,20 +610,20 @@ def consolidate(
             gate_no_regression
             and any(row["status"] == "regressed" for row in task_deltas)
         )
-        improved = measured and cand_score > trial_base_score and not blocked_by_regression
+        trial_base_score = base_score
+        improved = cand_score > base_score and not blocked_by_regression
         gate_trials.append({
             "target": which,
-            "baseline_score": _finite_score(trial_base_score) if measured else None,
-            "candidate_score": _finite_score(cand_score) if measured else None,
+            "baseline_score": _finite_score(trial_base_score),
+            "candidate_score": _finite_score(cand_score),
             "accepted": improved,
             "blocked_by_regression": blocked_by_regression,
             "task_deltas": task_deltas,
         })
         if ev is not None:
             ev.log("gate", "trial", target=which, mode="gated",
-                   baseline_score=trial_base_score if measured else None,
-                   cand_hard=h if measured else None, cand_soft=s if measured else None,
-                   cand_score=cand_score if measured else None, accepted=improved,
+                   baseline_score=trial_base_score, cand_hard=h, cand_soft=s,
+                   cand_score=cand_score, accepted=improved,
                    blocked_by_regression=blocked_by_regression,
                    task_deltas=task_deltas,
                    n_edits=len(applied))
@@ -679,6 +643,7 @@ def consolidate(
                     "skill": cand_skill,
                     "memory": cand_memory,
                 })
+            base_score = cand_score
             current_pairs = pairs
             all_applied.extend(applied)
             return new_doc
@@ -738,7 +703,6 @@ def consolidate(
         # re-evaluate failures under the (possibly improved) skill
         evlog.set_phase(backend, "train_post_skill")
         train_pairs2 = replay_batch(backend, train_tasks, cand_skill, cand_memory)
-        train_pairs2 = [(t, r) for t, r in train_pairs2 if not r.timeout_excluded]
         failures2 = [(t, r) for (t, r) in train_pairs2 if r.hard < 1.0]
         successes2 = [(t, r) for (t, r) in train_pairs2 if r.hard >= 1.0]
         edits_m = backend.reflect(
@@ -761,20 +725,18 @@ def consolidate(
         action = "greedy_applied" if all_applied else "greedy_noop"
         base_gate_score = 0.0
     else:
-        # current_pairs already scores the retained documents. An uncached
-        # replay could exceed the token budget or give a timed-out task
-        # another full set of attempts.
-        if val_tasks and (
-            _budget_spent("final validation replay")
-            or any(r.timed_out for _, r in current_pairs)
-        ):
+        # scored on the VAL slice (the gate reference)
+        if val_tasks and _budget_spent("final validation replay"):
+            # Replaying is not free on every route: tool replay and failed calls
+            # are not served from the response cache. current_pairs already
+            # scores exactly (cand_skill, cand_memory) on val_tasks (the
+            # baseline replay, or the trial of the last edit kept), so decide
+            # from that complete replay instead of starting a new one.
             final_pairs = current_pairs
         else:
             evlog.set_phase(backend, "final_val")
             final_pairs = replay_batch(backend, val_tasks, cand_skill, cand_memory)
-        (base_hard, base_soft), (final_hard, final_soft), measured = _paired_scores(
-            base_pairs, final_pairs
-        )
+        final_hard, final_soft = aggregate_scores(final_pairs)
         final_score = select_gate_score(final_hard, final_soft, gate_metric, gate_mixed_weight)
         base_gate_score = select_gate_score(base_hard, base_soft, gate_metric, gate_mixed_weight)
         final_task_deltas = _task_deltas(
@@ -784,9 +746,7 @@ def consolidate(
             gate_no_regression
             and any(row["status"] == "regressed" for row in final_task_deltas)
         )
-        if not measured:
-            action, accepted = NO_VALIDATION_SCORES, False
-        elif _HAVE_REPO_GATE:
+        if _HAVE_REPO_GATE:
             gate = evaluate_gate(
                 candidate_skill=cand_skill,
                 cand_hard=final_hard,
@@ -839,8 +799,8 @@ def consolidate(
             all_applied = []
         gate_trials.append({
             "target": "final",
-            "baseline_score": _finite_score(base_gate_score) if measured else None,
-            "candidate_score": _finite_score(final_score) if measured else None,
+            "baseline_score": _finite_score(base_gate_score),
+            "candidate_score": _finite_score(final_score),
             "accepted": accepted,
             "blocked_by_regression": final_blocked_by_regression,
             "task_deltas": final_task_deltas,
@@ -859,18 +819,16 @@ def consolidate(
                 f"score = {gate_metric}; baseline = {base_gate_score:.3f}; "
                 f"candidate = {final_score:.3f}"
             )
-        scored = action != NO_VALIDATION_SCORES
         ev.log("gate", "decision", action=action, accepted=accepted,
-               baseline_score=base_gate_score if scored else None,
-               candidate_score=final_score if scored else None,
-               baseline_hard=base_hard if scored else None, baseline_soft=base_soft if scored else None,
-               candidate_hard=final_hard if scored else None, candidate_soft=final_soft if scored else None,
+               baseline_score=base_gate_score, candidate_score=final_score,
+               baseline_hard=base_hard, baseline_soft=base_soft,
+               candidate_hard=final_hard, candidate_soft=final_soft,
                metric=gate_metric, mixed_weight=gate_mixed_weight,
                blocked_by_regression=(
                    final_blocked_by_regression if not gate_off else False
                ),
                task_deltas=(final_task_deltas if not gate_off else []),
-               formula=formula if scored else "", n_applied=len(all_applied),
+               formula=formula, n_applied=len(all_applied),
                n_rejected=len(all_rejected),
                n_unmatched=len(all_unmatched), night=night)
 
