@@ -528,8 +528,15 @@ def run_tool(name: str, arguments: dict, *, allowed_roots: list[str], allowed_fi
             return f"read(path={path!r})", "[read error: path not allowed]"
         start = max(int(arguments.get("start") or 1), 1)
         limit = max(int(arguments.get("limit") or 80), 1)
-        with open(path, encoding="utf-8") as f:
-            lines = f.readlines()
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.readlines()
+        except FileNotFoundError:
+            return f"read(path={path!r})", "[read error: file not found]"
+        except UnicodeDecodeError:
+            return f"read(path={path!r})", "[read error: file is not UTF-8 text]"
+        except OSError as exc:
+            return f"read(path={path!r})", f"[read error: {exc.strerror or exc}]"
         excerpt = "".join(lines[start - 1:start - 1 + limit])
         return f"read(path={path!r}, start={start}, limit={limit})", excerpt[:_MAX_READ_CHARS] or "[empty file]"
 
@@ -541,12 +548,19 @@ def run_tool(name: str, arguments: dict, *, allowed_roots: list[str], allowed_fi
         if not _is_allowed(path, allowed_roots, allowed_files):
             return f"grep(pattern={pattern!r}, path={path!r})", "[grep error: path not allowed]"
         matches: list[str] = []
-        with open(path, encoding="utf-8") as f:
-            for idx, line in enumerate(f, start=1):
-                if pattern in line.lower():
-                    matches.append(f"{idx}: {line.rstrip()}")
-                if len(matches) >= _MAX_GREP_MATCHES:
-                    break
+        try:
+            with open(path, encoding="utf-8") as f:
+                for idx, line in enumerate(f, start=1):
+                    if pattern in line.lower():
+                        matches.append(f"{idx}: {line.rstrip()}")
+                    if len(matches) >= _MAX_GREP_MATCHES:
+                        break
+        except FileNotFoundError:
+            return f"grep(pattern={pattern!r}, path={path!r})", "[grep error: file not found]"
+        except UnicodeDecodeError:
+            return f"grep(pattern={pattern!r}, path={path!r})", "[grep error: file is not UTF-8 text]"
+        except OSError as exc:
+            return f"grep(pattern={pattern!r}, path={path!r})", f"[grep error: {exc.strerror or exc}]"
         return f"grep(pattern={pattern!r}, path={path!r})", "\n".join(matches) if matches else "[no matches]"
 
     return name, f"[tool error: unknown tool {name}]"

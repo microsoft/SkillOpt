@@ -569,8 +569,37 @@ def _messages_to_responses_input(messages: list[dict[str, Any]]) -> tuple[list[d
                 })
             continue
         if role in {"user", "developer"}:
-            input_items.append({"role": "user", "content": str(content)})
+            input_items.append({"role": "user", "content": _responses_user_content(content)})
     return input_items, "\n\n".join(instructions)
+
+
+def _responses_user_content(content: Any) -> Any:
+    """Return user content in Responses form.
+
+    Plain strings pass through. Chat-style part lists become Responses input
+    parts: text parts become ``input_text`` and ``image_url`` parts become
+    ``input_image``. Stringifying the list would send its Python repr instead.
+    """
+    if not isinstance(content, list):
+        return str(content)
+    parts: list[dict[str, Any]] = []
+    for part in content:
+        if isinstance(part, str):
+            parts.append({"type": "input_text", "text": part})
+            continue
+        if not isinstance(part, dict):
+            parts.append({"type": "input_text", "text": str(part)})
+            continue
+        kind = part.get("type")
+        if kind == "text":
+            parts.append({"type": "input_text", "text": str(part.get("text", ""))})
+        elif kind == "image_url":
+            image = part.get("image_url") or {}
+            url = image.get("url", "") if isinstance(image, dict) else str(image)
+            parts.append({"type": "input_image", "image_url": str(url)})
+        else:
+            parts.append({"type": "input_text", "text": str(part.get("text", part))})
+    return parts
 
 
 def _responses_to_chat_message(resp: Any) -> tuple[Any, str]:

@@ -179,7 +179,11 @@ def _load_json_or_jsonl(path: str) -> list[dict]:
         nested = data.get("data")
         if isinstance(nested, list):
             return nested
-        return list(data.values())
+        # A mapping of records (e.g. id -> record) yields its records. Any other
+        # object is one record, so it must not be split into its field values.
+        if data and all(isinstance(v, dict) for v in data.values()):
+            return list(data.values())
+        return [data]
 
     items: list[dict] = []
     for line in content.splitlines():

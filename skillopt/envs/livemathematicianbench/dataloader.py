@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import random
+import string
 from typing import Any
 
 from skillopt.datasets.base import BatchSpec, SplitDataLoader
@@ -13,7 +14,7 @@ from skillopt.datasets.base import BatchSpec, SplitDataLoader
 
 # ── Raw data loading utilities (for preprocessing / standalone eval) ─────
 
-_CHOICE_LABELS = ["A", "B", "C", "D", "E", "F", "G"]
+_CHOICE_LABELS = list(string.ascii_uppercase)
 
 
 def _load_json(path: str) -> Any:

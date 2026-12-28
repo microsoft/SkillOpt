@@ -23,6 +23,7 @@ from skillopt.model.backend_config import (
     get_target_backend,
     validate_exec_sandbox,
 )
+from skillopt.model.common import usage_from_claude_usage
 from skillopt.model.copilot_backend import (
     build_copilot_subprocess_env,
     parse_copilot_jsonl,
@@ -314,6 +315,17 @@ def _build_cursor_trace_summary(raw: str, response: str) -> str:
     parts.append(f"- terminal error: {'yes' if terminal_error else 'no'}")
     parts.append(f"- final response chars: {len(response or '')}")
     return "\n".join(parts)
+
+
+def _timeout_output_text(value: str | bytes | None) -> str:
+    """Return the output a timed-out CLI printed, as text.
+
+    On POSIX, ``TimeoutExpired.stdout``/``.stderr`` are bytes even when the call
+    used ``text=True``.
+    """
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value or ""
 
 
 def _persist_artifacts(
@@ -1081,17 +1093,7 @@ def _claude_chat_text_from_messages(messages: list[Any]) -> str:
 def _claude_chat_usage_from_event(event: Any) -> dict[str, int]:
     """Convert an SDK/CLI result usage payload into the shared usage shape."""
     usage = getattr(event, "usage", {}) if not isinstance(event, dict) else (event or {}).get("usage", {})
-    if isinstance(usage, dict):
-        input_tokens = int(usage.get("input_tokens", 0) or 0)
-        output_tokens = int(usage.get("output_tokens", 0) or 0)
-    else:
-        input_tokens = int(getattr(usage, "input_tokens", 0) or 0)
-        output_tokens = int(getattr(usage, "output_tokens", 0) or 0)
-    return {
-        "prompt_tokens": input_tokens,
-        "completion_tokens": output_tokens,
-        "total_tokens": input_tokens + output_tokens,
-    }
+    return usage_from_claude_usage(usage)
 
 
 def _run_claude_code_sdk_chat_exec(
@@ -1415,8 +1417,8 @@ def _run_codex_cli_exec(
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
-        stdout = exc.stdout or ""
-        stderr = exc.stderr or ""
+        stdout = _timeout_output_text(exc.stdout)
+        stderr = _timeout_output_text(exc.stderr)
         raw = stdout
         if stderr:
             raw = f"{raw}\n[stderr]\n{stderr}" if raw else stderr
