@@ -2010,6 +2010,27 @@ class TestFullCycleAndAdopt(unittest.TestCase):
             with open(live_skill) as f:
                 self.assertIn("answer", f.read().lower())
 
+    def test_first_night_can_be_adopted_without_a_skills_directory(self):
+        from skillopt_sleep.state import SleepState
+
+        for auto_adopt in (False, True):
+            with self.subTest(auto_adopt=auto_adopt), \
+                    tempfile.TemporaryDirectory() as proj, tempfile.TemporaryDirectory() as home:
+                cfg = load_config(
+                    invoked_project=proj, projects="invoked", backend="mock",
+                    claude_home=os.path.join(home, ".claude"),
+                    auto_adopt=auto_adopt,
+                )
+                tasks = assign_splits(researcher_persona(), holdout_fraction=0.34, seed=42)
+                self.assertFalse(os.path.exists(cfg.skills_dir))
+
+                outcome = run_sleep_cycle(cfg, seed_tasks=tasks)
+                if not auto_adopt:
+                    adopt(outcome.staging_dir, cfg=cfg)
+
+                self.assertTrue(os.path.isfile(cfg.managed_skill_path()))
+                self.assertEqual(SleepState.load(cfg.state_path).night, 1)
+
     def test_cycle_can_target_repo_scoped_skill_path(self):
         with tempfile.TemporaryDirectory() as proj, tempfile.TemporaryDirectory() as home:
             target = os.path.realpath(
