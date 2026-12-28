@@ -953,6 +953,8 @@ def _run_claude_code_cli_exec(
             cwd=work_dir,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
@@ -1842,6 +1844,8 @@ def run_cursor_exec(
                 cwd=work_dir,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout,
                 input=attempt_prompt,
             )
