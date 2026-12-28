@@ -109,3 +109,34 @@ def test_split_all_still_uses_one_rollout_for_list_envs(tmp_path, isolated_model
 
     assert rollouts == [(str(tmp_path / "out"), ["train_0", "valid_seen_0", "valid_unseen_0"])]
     assert summary["n_items"] == 3
+
+
+@pytest.mark.parametrize("split", ["valid_unseen", "test", "valid_unseeen"])
+def test_searchqa_split_does_not_fall_back_to_validation(tmp_path, isolated_model_state, monkeypatch, split):
+    from skillopt.envs.searchqa import rollout
+
+    split_dir = tmp_path / "split"
+    for name in ("train", "val", "test"):
+        folder = split_dir / name
+        folder.mkdir(parents=True)
+        item = {"id": name, "question": f"Question from {name}", "answers": [name]}
+        (folder / "items.json").write_text(json.dumps([item]), encoding="utf-8")
+
+    prompts = []
+
+    def answer(**kwargs):
+        prompts.append(kwargs["user"])
+        return "<answer>test</answer>", {}
+
+    monkeypatch.setattr(rollout, "is_target_exec_backend", lambda: False)
+    monkeypatch.setattr(rollout, "chat_target", answer)
+    args = ["--split_dir", str(split_dir), "--split", split]
+    if split == "valid_unseeen":
+        with pytest.raises(ValueError, match="valid_unseeen"):
+            _run_eval(tmp_path, "configs/searchqa/default.yaml", args)
+        assert not prompts
+        assert not (tmp_path / "out" / "eval_summary.json").exists()
+    else:
+        summary = _run_eval(tmp_path, "configs/searchqa/default.yaml", args)
+        assert len(prompts) == 1 and "Question from test" in prompts[0]
+        assert summary["hard"] == summary["soft"] == 1.0

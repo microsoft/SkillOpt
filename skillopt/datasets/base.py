@@ -431,7 +431,9 @@ class SplitDataLoader(BaseDataLoader):
     def get_split_items(self, split: str) -> list[dict]:
         """Resolve a split name (including legacy aliases) to its item list."""
         canonical = _SPLIT_ALIAS.get(split, split)
-        return list(self._splits.get(canonical, self.val_items))
+        if canonical not in self._splits:
+            raise ValueError(f"Unknown or unavailable split {split!r}. Expected one of: {', '.join(_SPLIT_ALIAS)}")
+        return list(self._splits[canonical])
 
     def get_train_size(self) -> int:
         return len(self.train_items)
