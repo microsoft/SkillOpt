@@ -24,7 +24,11 @@ Three gate metrics are supported:
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Literal
+
+from skillopt.optimizer.appendix import APPENDIX_END, APPENDIX_START
+from skillopt.optimizer.slow_update import SLOW_UPDATE_END, SLOW_UPDATE_START
 
 
 GateAction = Literal["accept_new_best", "accept", "reject"]
@@ -56,23 +60,25 @@ def compute_semantic_density(
             "RESOLVE", "PREFER", "ENSURE", "STRICT", "VERIFY"
         ]
     
-    # Strip metadata comments to focus purely on instruction text
+    # Strip protected-region blocks so appendix/slow-update notes do not inflate
+    # body instruction density.
     skill = skill_content
-    for start, end in [
-        ("<!-- SLOW_UPDATE_START -->", "<!-- SLOW_UPDATE_END -->"),
-        ("<!-- APPENDIX_START -->", "<!-- APPENDIX_END -->")
-    ]:
+    for start, end in (
+        (SLOW_UPDATE_START, SLOW_UPDATE_END),
+        (APPENDIX_START, APPENDIX_END),
+        ("<!-- APPENDIX_START -->", "<!-- APPENDIX_END -->"),
+    ):
         while True:
             s_idx = skill.find(start)
             if s_idx == -1:
                 break
-            e_idx = skill.find(end, s_idx)
+            e_idx = skill.find(end, s_idx + len(start))
             if e_idx == -1:
                 skill = skill[:s_idx] + skill[s_idx + len(start):]
                 break
             skill = skill[:s_idx] + skill[e_idx + len(end):]
+        skill = skill.replace(end, "")
 
-    import re
     words = re.findall(r'[a-zA-Z0-9]+', skill.lower())
     if not words:
         return 0.0
