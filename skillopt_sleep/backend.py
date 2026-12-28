@@ -1693,7 +1693,7 @@ class CodexCliBackend(CliBackend):
         sandbox: str = "read-only",
         project_dir: str = "",
     ) -> None:
-        seconds, self.timeout_attempts = codex_settings()
+        seconds, self.timeout_attempts, self.tool_timeout_attempts = codex_settings()
         super().__init__(model=model or os.environ.get("SKILLOPT_SLEEP_CODEX_MODEL", ""),
                          timeout=seconds if timeout is None else timeout)
         self.codex_path = resolve_codex_path(codex_path)
@@ -1816,7 +1816,7 @@ class CodexCliBackend(CliBackend):
 
     def attempt_with_tools(self, task, skill, memory, tools, sample_id: int = 0):
         # Recreate the sandbox on retries so a partial output or tool log cannot leak.
-        for _ in range(self.timeout_attempts):
+        for _ in range(self.tool_timeout_attempts):
             self._thread_local.timed_out = False
             result = self._tool_attempt(task, skill, memory, tools, sample_id)
             if not self._thread_local.timed_out:

@@ -49,8 +49,11 @@ def workers() -> int:
     return _positive(_settings(), "SKILLOPT_SLEEP_WORKERS", 1)
 
 
-def codex_settings() -> tuple[int, int]:
+def codex_settings() -> tuple[int, int, int]:
     values = _settings()
     timeout = _positive(values, "SKILLOPT_SLEEP_CODEX_TIMEOUT_SECONDS", 240)
-    attempts = _positive(values, "SKILLOPT_SLEEP_CODEX_TIMEOUT_ATTEMPTS", 3)
-    return timeout, attempts
+    # One explicit override covers both routes. Keep their original defaults.
+    key = "SKILLOPT_SLEEP_CODEX_TIMEOUT_ATTEMPTS"
+    attempts = _positive(values, key, 3)
+    tool_attempts = _positive(values, key, 1)
+    return timeout, attempts, tool_attempts

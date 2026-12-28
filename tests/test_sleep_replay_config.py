@@ -62,9 +62,12 @@ def test_invalid_settings(settings, setting):
 
 
 @pytest.mark.parametrize("tools", [False, True])
-def test_attempt_limit_preserves_normal_judging(settings, monkeypatch, tools):
-    settings.write_text("SKILLOPT_SLEEP_CODEX_TIMEOUT_ATTEMPTS=2\n"
-                        "SKILLOPT_SLEEP_CODEX_TIMEOUT_SECONDS=5\n")
+@pytest.mark.parametrize("attempts", [None, "", "2"])
+def test_attempt_limit_preserves_normal_judging(settings, monkeypatch, tools, attempts):
+    config = "SKILLOPT_SLEEP_CODEX_TIMEOUT_SECONDS=5\n"
+    if attempts is not None:
+        config += f"SKILLOPT_SLEEP_CODEX_TIMEOUT_ATTEMPTS={attempts}\n"
+    settings.write_text(config)
     run = Mock(side_effect=subprocess.TimeoutExpired("codex", 5))
     monkeypatch.setattr(subprocess, "run", run)
     t = task("slow")
@@ -73,7 +76,8 @@ def test_attempt_limit_preserves_normal_judging(settings, monkeypatch, tools):
         t.judge = {"checks": [{"op": "tool_called", "arg": "search"}]}
     backend = codex()
     result = replay_one(backend, t, "", "")
-    assert [c.kwargs["timeout"] for c in run.call_args_list] == [5, 5]
+    expected = 2 if attempts else (1 if tools else 3)
+    assert [c.kwargs["timeout"] for c in run.call_args_list] == [5] * expected
     assert "timed out" in backend.last_call_error
     assert result.response == ""
     assert result.hard == 0
