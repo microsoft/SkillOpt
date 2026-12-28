@@ -156,6 +156,16 @@ All notable changes to SkillOpt are documented here. This project adheres to
   normalized name also keys the harvest checkpoint and the tasks document, so
   `"Codex"` no longer reads a different checkpoint than `"codex"`. A non-string
   value is rejected with a clear error.
+- The contributing guide now asks that a new option, when off, leave
+  everything the model sees, the rollout sequence, scores, gate decisions,
+  selected skills and every file the run writes (including JSON key order)
+  byte-identical to `main`. Only the effective-config snapshot may carry a
+  documented new key at its off default.
+- The contributing guide now asks for an issue before a PR that changes
+  evaluation, gating, selection, caching, concurrency or prompts, or adds more
+  than about 400 lines under `skillopt/engine`, `skillopt/evaluation` or
+  `skillopt/envs`. Performance claims need exact commands, raw per-run numbers
+  and evidence that accuracy and saved artifacts are unchanged.
 
 ### Fixed
 - Chat backends that use the Responses API now send multimodal user content
@@ -470,6 +480,29 @@ All notable changes to SkillOpt are documented here. This project adheres to
   be joined are now rolled out one by one, each into its own folder because
   ALFWorld resumes from an existing `results.jsonl`. Anything that could be
   joined before still runs as one rollout (#466).
+- `get_split_items` (used by `skillopt-eval --split` and the trainer) now
+  raises an error for an unknown or unavailable split name instead of silently
+  evaluating the validation split. Valid split names and their aliases are
+  unchanged. An `eval_summary.json` written earlier with a misspelled split
+  holds validation scores; rerun it with the intended split (#602).
+- SpreadsheetBench resume runs the tasks missing from `results.jsonl` instead
+  of returning the partial file as the whole batch. Reproducibility: a resumed
+  batch whose saved results covered only part of it now scores every requested
+  task, so its score can go up or down. Fresh runs and complete caches are
+  unchanged (#603).
+- Resumed SearchQA, DocVQA, OfficeQA and LiveMathematicianBench batches return
+  saved rows only for the requested task IDs. Rows for other tasks stay on disk
+  but are no longer scored. Reproducibility: a resume into a directory whose
+  `results.jsonl` also holds other tasks' rows (for example `skillopt-eval`
+  reusing one `--out_root` for several splits) can now score higher or lower.
+  Fresh runs and ordinary trainer resumes are unchanged (#604).
+- The LiveMathematicianBench loader normalizes choice labels with the
+  evaluator's `normalize_label`. Wrapped labels such as `(B)`, `[B]` and
+  `**B**` now keep the correct answer through choice shuffling, and a missing
+  correct choice is inserted in label order. Plain `A`–`Z` labels load exactly
+  as before. Reproducibility: scores change only for datasets with wrapped
+  labels, or with punctuated labels whose correct choice had to be inserted.
+  An item with two different texts under one label now fails to load (#605).
 - `openai_chat` targets that use the Responses API (`gpt-5.4-pro`, the
   `*-codex` models, `codex-mini`) return tool calls as objects, like Chat
   Completions. They were plain dicts, so OfficeQA's tool loop failed with
