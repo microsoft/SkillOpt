@@ -24,17 +24,22 @@ def _have_crontab() -> bool:
     return shutil.which("crontab") is not None
 
 
-def _read_crontab() -> str:
+def _read_crontab() -> Optional[str]:
+    """Return the crontab, "" if there is none, or None if it cannot be read.
+
+    The user's other lines may hold bytes in any encoding. os.fsdecode keeps
+    bytes it cannot decode as surrogates, and _write_crontab turns them back.
+    """
     try:
-        proc = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
-        return proc.stdout if proc.returncode == 0 else ""
-    except Exception:
-        return ""
+        proc = subprocess.run(["crontab", "-l"], capture_output=True)
+    except OSError:
+        return None
+    return os.fsdecode(proc.stdout) if proc.returncode == 0 else ""
 
 
 def _write_crontab(content: str) -> bool:
     try:
-        proc = subprocess.run(["crontab", "-"], input=content, text=True,
+        proc = subprocess.run(["crontab", "-"], input=os.fsencode(content),
                               capture_output=True)
         return proc.returncode == 0
     except Exception:
@@ -43,7 +48,9 @@ def _write_crontab(content: str) -> bool:
 
 def _split_managed(crontab: str) -> Tuple[str, List[str]]:
     """Return (text_outside_block, managed_lines_inside_block)."""
-    lines = crontab.splitlines()
+    # Not splitlines(): it also breaks lines at characters that a comment may
+    # contain, such as a form feed or U+0085.
+    lines = crontab.split("\n")
     outside: List[str] = []
     managed: List[str] = []
     in_block = False
@@ -264,7 +271,10 @@ def schedule(project: str, *, backend: str = "mock", hour: int = 3, minute: int 
         return False, ("crontab not found on this system. Add this line to your "
                        "scheduler manually:\n" + cron_line + note)
 
-    outside, managed = _split_managed(_read_crontab())
+    crontab = _read_crontab()
+    if crontab is None:
+        return False, "Failed to read crontab. Line to add manually:\n" + cron_line + note
+    outside, managed = _split_managed(crontab)
     # drop any existing line for this project, then add the new one
     marker = _project_marker(project)
     managed = [ln for ln in managed if marker not in ln and ln.strip()]
@@ -308,7 +318,10 @@ def unschedule(project: Optional[str] = None, *, all_projects: bool = False) -> 
 
     if not _have_crontab():
         return False, "crontab not found; nothing to remove."
-    outside, managed = _split_managed(_read_crontab())
+    crontab = _read_crontab()
+    if crontab is None:
+        return False, "Failed to read crontab; nothing removed."
+    outside, managed = _split_managed(crontab)
     if all_projects:
         managed = []
     elif project:
@@ -332,5 +345,5 @@ def list_scheduled() -> List[str]:
         if not _have_schtasks():
             return []
         return _list_win_tasks()
-    _outside, managed = _split_managed(_read_crontab())
+    _outside, managed = _split_managed(_read_crontab() or "")
     return [ln for ln in managed if ln.strip()]
