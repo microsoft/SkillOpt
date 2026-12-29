@@ -35,7 +35,7 @@ def normalize_label(text: str) -> str:
 _WORD_LABELS = {"A", "I"}
 _LABEL_FOLLOWUP_RE = re.compile(r"(?:is|because|since)\b|[-\u2013\u2014]", re.IGNORECASE)
 # Only an uppercase letter standing alone is a label here: "B or a similar choice" has the word "a".
-_SECOND_LABEL_RE = re.compile(r"(?i:or|and)\s+[(\[*]*([A-Z])[)\].:*,;?!]*(?!\S)")
+_SECOND_LABEL_RE = re.compile(r"(?:(?i:or|and)\s+|[/|]\s*)[(\[*]*([A-Z])[)\].:*,;?!]*(?!\S)")
 
 
 def _leading_label(answer: str, choices: list[dict]) -> str:
@@ -51,12 +51,15 @@ def _leading_label(answer: str, choices: list[dict]) -> str:
     if rest.rstrip(".").lower() == texts[label].rstrip(".").lower():
         return label
 
-    # "A or B" does not commit to a choice.
+    # "A or B" and "A / B" do not commit to a choice.
     second = _SECOND_LABEL_RE.match(rest)
     if second and second.group(1) in texts.keys() - {label}:
         return ""
-    # "A finite group ..." and "I think ..." start with a word, not a label.
-    if label in _WORD_LABELS and first.isalpha() and not _LABEL_FOLLOWUP_RE.match(rest):
+    # "A finite group ..." and "I think ..." start with a word, not a label, and "a is prime"
+    # and "i - 1" with a variable.
+    if label in _WORD_LABELS and first.isalpha() and (
+        first.islower() or not _LABEL_FOLLOWUP_RE.match(rest)
+    ):
         return ""
     return label
 
