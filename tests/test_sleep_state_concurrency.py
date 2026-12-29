@@ -499,6 +499,31 @@ def test_cli_run_reports_busy_with_exit_75_and_dry_run_proceeds(tmp_path, capsys
         assert json.loads(out_dry.out)["night"] == 1
 
 
+def test_cli_rejects_invalid_lock_timeouts_before_writing_state(tmp_path, monkeypatch, capsys):
+    from skillopt_sleep import config
+    from skillopt_sleep.__main__ import main
+
+    home = tmp_path / ".skillopt-sleep"
+    home.mkdir()
+    monkeypatch.setattr(config, "HOME_STATE_DIR", str(home))
+    args = ["run", "--backend", "mock", "--project", str(tmp_path), "--claude-home", str(tmp_path / ".claude")]
+
+    assert main([*args, "--lock-timeout", "-1"]) == 2
+    text = capsys.readouterr()
+    assert text.out == ""
+    assert "[sleep] configuration error: lock_timeout" in text.err
+    assert "Traceback" not in text.err
+
+    (home / "config.json").write_text(json.dumps({"lock_timeout": 10**400}), encoding="utf-8")
+    assert main([*args, "--json"]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is False
+    assert report["error"] == "configuration_error"
+    assert "lock_timeout" in report["message"]
+    assert not (home / "state.json.lock").exists()
+    assert not (home / "state.json").exists()
+
+
 def test_cli_run_reports_unreadable_state_cleanly(tmp_path, capsys):
     from skillopt_sleep.__main__ import main
     from skillopt_sleep.config import load_config

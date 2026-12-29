@@ -277,6 +277,9 @@ def cmd_run(args, dry: bool = False) -> int:
     except StagingError as exc:
         _print_run_failure(args, "staging_refused", exc)
         return 1
+    except ConfigError as exc:
+        _print_run_failure(args, "configuration_error", exc)
+        return 2
     except StateBusyError as exc:
         _print_run_failure(args, "state_busy", exc)
         return EX_TEMPFAIL

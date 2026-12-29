@@ -24,6 +24,7 @@ import time
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, Optional
 
+from skillopt_sleep.config import ConfigError
 from skillopt_sleep.types import TaskRecord
 
 
@@ -55,11 +56,11 @@ def _validate_seconds(name: str, value: Any, *, positive: bool = False) -> float
         if isinstance(value, bool):
             raise TypeError
         seconds = float(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{name} must be a finite number, got {value!r}") from exc
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise ConfigError(f"{name} must be a finite number") from exc
     if not math.isfinite(seconds) or (seconds <= 0 if positive else seconds < 0):
         bound = "greater than 0" if positive else "0 or greater"
-        raise ValueError(f"{name} must be finite and {bound}, got {value!r}")
+        raise ConfigError(f"{name} must be finite and {bound}")
     return seconds
 
 
