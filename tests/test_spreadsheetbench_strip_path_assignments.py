@@ -181,3 +181,29 @@ def test_run_generated_code_uses_runner_paths(tmp_path, newline):
 
     assert ok, err
     assert out_path.read_text(encoding="utf-8") == "ok"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "a = 1\rb = 2\nx = INPUT_PATH = s\n",
+        "(\n    box\n    .value\n) = INPUT_PATH = 1\n",
+    ],
+    ids=["mixed-line-endings", "parenthesized-multiline-target"],
+)
+def test_returns_code_unchanged_when_rewrite_fails(code):
+    ast.parse(code)
+    assert _strip_path_assignments(code) == code
+
+
+@pytest.mark.parametrize("error", [ValueError, RecursionError, MemoryError])
+def test_returns_code_unchanged_when_parser_raises(monkeypatch, error):
+    def fail(*args, **kwargs):
+        raise error
+
+    code = 'INPUT_PATH = "wrong_in.xlsx"\n'
+    with monkeypatch.context() as patch:
+        patch.setattr(ast, "parse", fail)
+        cleaned = _strip_path_assignments(code)
+
+    assert cleaned == code

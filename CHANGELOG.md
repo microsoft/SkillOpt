@@ -333,6 +333,13 @@ All notable changes to SkillOpt are documented here. This project adheres to
   batch runners now delete those files for each pending task. Folders that
   are links, or that a finished task also uses, are left alone, and a file
   that can't be removed fails only its task (#539).
+- SpreadsheetBench removes `INPUT_PATH` and `OUTPUT_PATH` assignments from
+  generated code without breaking its syntax. The old line-based stripping left
+  fragments of multi-line assignments and emptied blocks that held only such an
+  assignment, so valid solutions failed with a SyntaxError. If the rewrite
+  fails or its result does not parse, the code now runs unchanged.
+  Reproducibility note: solutions that the old stripping broke now run, so
+  scores can rise relative to earlier runs (#606).
 - ALFWorld executes the action that the rollout records. The projection took
   the first `<action>` and the first `</action>` separately, so a `</action>`
   mentioned in the reasoning sent an empty action to the environment while the

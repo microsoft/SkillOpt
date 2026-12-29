@@ -96,13 +96,8 @@ def _ends_with_unescaped_backslash(line: str) -> bool:
     return (len(stripped) - len(stripped.rstrip("\\"))) % 2 == 1
 
 
-def _strip_path_assignments(code: str) -> str:
-    """Remove INPUT_PATH/OUTPUT_PATH assignments from user code without corrupting syntax."""
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        return code
-
+def _rewrite_path_assignments(code: str) -> str:
+    tree = ast.parse(code)
     lines = _LINE_RE.findall(code)
     if not lines:
         return code
@@ -165,6 +160,16 @@ def _strip_path_assignments(code: str) -> str:
         cursor = end
     chunks.append(raw[cursor:])
     return b"".join(chunks).decode("utf-8")
+
+
+def _strip_path_assignments(code: str) -> str:
+    """Remove INPUT_PATH/OUTPUT_PATH assignments, or return the code unchanged if that fails."""
+    try:
+        cleaned = _rewrite_path_assignments(code)
+        ast.parse(cleaned)
+    except Exception:
+        return code
+    return cleaned
 
 
 def generated_code_env(work_dir: str, temp_dir: str) -> dict[str, str]:
