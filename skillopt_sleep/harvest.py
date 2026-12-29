@@ -27,10 +27,9 @@ from skillopt_sleep.types import SessionDigest
 
 
 # Heuristic phrases that signal the user (dis)approving of prior output.
-# Built-in phrases cover English and Chinese (Traditional and Simplified).
-# Users can add their own phrases via the SKILLOPT_SLEEP_NEG_FEEDBACK /
-# _POS_FEEDBACK env vars (comma-separated), so the capability is extensible
-# without hardcoding locales.
+# English-only by default. Users whose sessions are in another language can add
+# their own phrases via the SKILLOPT_SLEEP_NEG_FEEDBACK / _POS_FEEDBACK env vars
+# (comma-separated), so the capability is extensible without hardcoding locales.
 _NEGATIVE_FEEDBACK = (
     "still broken", "still not", "still wrong", "doesn't work", "does not work",
     "not working", "that's wrong", "thats wrong", "incorrect", "wrong",
@@ -42,30 +41,14 @@ _POSITIVE_FEEDBACK = (
     "that works", "lgtm", "looks good", "nice", "awesome", "correct",
 )
 
-_CJK_NEGATIVE_FEEDBACK = (
-    "不對", "不对", "錯了", "错了", "還是不行", "还是不行", "不行",
-    "沒用", "没用", "壞了", "坏了", "不是這樣", "不是这样", "重做",
-    "失敗", "失败",
-)
-_CJK_POSITIVE_FEEDBACK = (
-    "謝謝", "谢谢", "感謝", "感谢", "很好", "完美", "可以了", "沒問題",
-    "没问题", "正確", "正确", "讚", "赞", "好了",
-)
-
 
 def _extra_phrases(env_var: str) -> tuple:
     raw = os.environ.get(env_var, "")
     return tuple(p.strip().lower() for p in raw.split(",") if p.strip())
 
 
-_NEGATIVE_FEEDBACK = (
-    _NEGATIVE_FEEDBACK + _CJK_NEGATIVE_FEEDBACK
-    + _extra_phrases("SKILLOPT_SLEEP_NEG_FEEDBACK")
-)
-_POSITIVE_FEEDBACK = (
-    _POSITIVE_FEEDBACK + _CJK_POSITIVE_FEEDBACK
-    + _extra_phrases("SKILLOPT_SLEEP_POS_FEEDBACK")
-)
+_NEGATIVE_FEEDBACK = _NEGATIVE_FEEDBACK + _extra_phrases("SKILLOPT_SLEEP_NEG_FEEDBACK")
+_POSITIVE_FEEDBACK = _POSITIVE_FEEDBACK + _extra_phrases("SKILLOPT_SLEEP_POS_FEEDBACK")
 
 
 def _iter_jsonl(path: str) -> Iterable[Dict[str, Any]]:
@@ -184,6 +167,7 @@ def _phrase_re(phrase: str) -> "re.Pattern[str]":
     Plain ``in`` matching let "correct" fire inside "incorrect", "nice" inside
     "Venice", "no," inside "piano," and "undo" inside "undoes". Lookarounds
     are used instead of ``\\b`` because some phrases end in punctuation.
+    CJK is written without spaces, so a CJK phrase matches as a substring.
     """
     normalized = cjk.normalize(phrase)
     if cjk.has_cjk(normalized):

@@ -36,6 +36,12 @@ def test_unrelated_chinese_task_not_recalled() -> None:
     assert recall_similar(new, history, 5) == []
 
 
+def test_shared_function_word_does_not_recall_unrelated_chinese_task() -> None:
+    new = [_task("n1", "整理每日的新聞")]
+    history = [_task("h1", "修復登入的錯誤")]
+    assert recall_similar(new, history, 5) == []
+
+
 def test_non_ascii_word_kept_as_a_whole() -> None:
     assert "règle" in tokenize("la règle")
 

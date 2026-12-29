@@ -103,7 +103,7 @@ def _legacy_target_tokens(text: str) -> List[str]:
 
 def _target_tokens(text: str) -> List[str]:
     if not cjk.has_cjk(text):
-        return _legacy_target_tokens(cjk.strip_forbidden(text))
+        return _legacy_target_tokens(text)
     cleaned = cjk.strip_forbidden(text)
     cleaned = cjk.strip_forbidden(cjk.normalize(cleaned))
     non_cjk = "".join(

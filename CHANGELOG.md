@@ -154,6 +154,13 @@ All notable changes to SkillOpt are documented here. This project adheres to
   value is rejected with a clear error.
 
 ### Fixed
+- SkillOpt-Sleep recall and target-skill filtering work for Chinese, Japanese
+  and Korean text. Recall dropped such text and mining kept an unspaced sentence
+  as one token, so related tasks never matched. CJK runs are now split into
+  character bigrams. Text without CJK is tokenized as before. A CJK phrase added
+  through `SKILLOPT_SLEEP_NEG_FEEDBACK` / `SKILLOPT_SLEEP_POS_FEEDBACK` now also
+  matches inside a sentence; the built-in phrases stay English-only (#560,
+  thanks @royalskynet).
 - Replaying a reviewed tasks file with `skillopt-sleep run --tasks-file` now
   preserves the transcript harvest cursor so the next harvest can still read
   sessions that arrived before the replay.

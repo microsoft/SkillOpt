@@ -52,7 +52,7 @@ def strip_forbidden(text: str) -> str:
 
 
 def is_cjk_char(ch: str) -> bool:
-    if not ch:
+    if ch.isascii():
         return False
     if _is_forbidden_punct(ch):
         return False
@@ -70,10 +70,16 @@ def is_cjk_char(ch: str) -> bool:
 
 
 def has_cjk(text: str) -> bool:
-    return any(is_cjk_char(ch) for ch in (text or ""))
+    text = text or ""
+    return not text.isascii() and any(is_cjk_char(ch) for ch in text)
 
 
 def tokenize_list(text: str) -> list[str]:
+    """Split text into words, and each CJK run into bigrams.
+
+    Single CJK characters are not tokens: function words such as 的 would
+    otherwise link unrelated texts.
+    """
     s = _strip_forbidden(normalize(_strip_forbidden(text or "")))
     tokens: list[str] = []
     i = 0
@@ -84,7 +90,6 @@ def tokenize_list(text: str) -> list[str]:
             while j < n and is_cjk_char(s[j]):
                 j += 1
             run = s[i:j]
-            tokens.extend(run)
             for k in range(len(run) - 1):
                 tokens.append(run[k:k + 2])
             i = j

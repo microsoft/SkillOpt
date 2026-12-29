@@ -117,8 +117,7 @@ def recall_similar(
             break
         # recall as training material; copy so the source archive is untouched
         out.append(TaskRecord(
-            id=f"recall:{h.id}",
-            project=h.project, intent=h.intent,
+            id=f"recall:{h.id}", project=h.project, intent=h.intent,
             context_excerpt=h.context_excerpt, reference_kind=h.reference_kind,
             reference=h.reference, judge=dict(h.judge), system=h.system,
             tags=list(h.tags) + ["recall"], split="train", origin="real",
