@@ -10,6 +10,7 @@ import sys
 import tempfile
 import textwrap
 import tokenize
+from collections.abc import Iterator
 
 RUNNER_TEMPLATE = textwrap.dedent(
     """
@@ -61,19 +62,14 @@ def _is_removable_path_stmt(stmt: ast.stmt) -> bool:
     return False
 
 
-def _iter_suites(node: ast.AST):
+def _iter_suites(node: ast.AST) -> Iterator[list[ast.stmt]]:
     if isinstance(node, ast.Module):
         return
+    # ast.walk visits except handlers and match cases, each with its own body.
     for attr in ("body", "orelse", "finalbody"):
         suite = getattr(node, attr, None)
         if isinstance(suite, list) and suite:
             yield suite
-    for handler in getattr(node, "handlers", ()):
-        if isinstance(handler.body, list) and handler.body:
-            yield handler.body
-    for case in getattr(node, "cases", ()):
-        if isinstance(case.body, list) and case.body:
-            yield case.body
 
 
 def _node_span(node: ast.AST, line_starts: list[int]) -> tuple[int, int]:
@@ -82,13 +78,13 @@ def _node_span(node: ast.AST, line_starts: list[int]) -> tuple[int, int]:
     return start, end
 
 
-def _find_eq_after(code: str, line_starts: list[int], min_byte_offset: int) -> int:
+def _assignment_offsets(code: str, line_starts: list[int]) -> Iterator[int]:
+    # StringIO splits on LF. A bare CR shifts token positions relative to the AST.
+    if re.search(r"\r(?!\n)", code):
+        raise ValueError("ambiguous line endings in chained assignment")
     for tok in tokenize.generate_tokens(io.StringIO(code).readline):
         if tok.type == tokenize.OP and tok.string == "=":
-            byte_offset = line_starts[tok.start[0] - 1] + len(tok.line[: tok.start[1]].encode("utf-8"))
-            if byte_offset >= min_byte_offset:
-                return byte_offset
-    raise ValueError("assignment operator not found")
+            yield line_starts[tok.start[0] - 1] + len(tok.line[: tok.start[1]].encode("utf-8"))
 
 
 def _ends_with_unescaped_backslash(line: str) -> bool:
@@ -98,10 +94,21 @@ def _ends_with_unescaped_backslash(line: str) -> bool:
 
 def _rewrite_path_assignments(code: str) -> str:
     tree = ast.parse(code)
-    lines = _LINE_RE.findall(code)
-    if not lines:
+    assignments: list[ast.Assign | ast.AnnAssign] = []
+    need_pass: set[ast.stmt] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(_is_path_name(target) for target in node.targets):
+            assignments.append(node)
+        elif isinstance(node, ast.AnnAssign) and _is_removable_path_stmt(node):
+            assignments.append(node)
+        for suite in _iter_suites(node):
+            if all(_is_removable_path_stmt(stmt) for stmt in suite):
+                need_pass.add(suite[0])
+
+    if not assignments:
         return code
 
+    lines = _LINE_RE.findall(code)
     raw = code.encode("utf-8")
     line_starts: list[int] = []
     line_ends: list[int] = []
@@ -111,50 +118,40 @@ def _rewrite_path_assignments(code: str) -> str:
         offset += len(line.encode("utf-8"))
         line_ends.append(offset)
 
-    removed_ids: set[int] = set()
-    need_pass_ids: set[int] = set()
-    edits: list[tuple[int, int, bytes]] = []
-
-    for node in ast.walk(tree):
-        if _is_removable_path_stmt(node):
-            removed_ids.add(id(node))
-
-    for node in ast.walk(tree):
-        for suite in _iter_suites(node):
-            if all(id(stmt) in removed_ids for stmt in suite):
-                need_pass_ids.add(id(suite[0]))
-
-    for node in ast.walk(tree):
-        if id(node) in removed_ids:
-            start, end = _node_span(node, line_starts)
+    # ast.walk is breadth first. Process edits in source order so mixed chains
+    # can share one lazy token stream even when they occur in nested blocks.
+    operators = _assignment_offsets(code, line_starts)
+    chunks: list[bytes] = []
+    cursor = 0
+    for node in sorted(assignments, key=lambda stmt: (stmt.lineno, stmt.col_offset)):
+        start, end = _node_span(node, line_starts)
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        kept = [target for target in targets if not _is_path_name(target)]
+        if kept:
+            _, last_target_end = _node_span(targets[-1], line_starts)
+            rhs_eq = next(pos for pos in operators if pos >= last_target_end)
+            sources = []
+            for target in kept:
+                left, right = _node_span(target, line_starts)
+                source = raw[left:right]
+                # An AST span can drop outer parentheses joining several lines.
+                # Without them, box followed by [i] can become two statements.
+                if target.lineno != target.end_lineno:
+                    ast.parse(source.decode("utf-8"), mode="eval")
+                sources.append(source)
+            replacement = b" = ".join(sources) + b" =" + raw[rhs_eq + 1 : end]
+        else:
             line_start = line_starts[node.lineno - 1]
             end_line_end = line_ends[node.end_lineno - 1]
             prefix = raw[line_start:start]
             suffix = raw[end:end_line_end].rstrip(b"\r\n").lstrip(b" \t")
             is_full_line = prefix.strip(b" \t") == b"" and (suffix == b"" or suffix.startswith(b"#"))
             prev_continues = node.lineno > 1 and _ends_with_unescaped_backslash(lines[node.lineno - 2])
-            if id(node) in need_pass_ids or not is_full_line or prev_continues:
-                edits.append((start, end, b"pass"))
+            if node in need_pass or not is_full_line or prev_continues:
+                replacement = b"pass"
             else:
-                edits.append((line_start, end_line_end, b""))
-        elif isinstance(node, ast.Assign):
-            kept = [target for target in node.targets if not _is_path_name(target)]
-            if len(kept) < len(node.targets):
-                start, end = _node_span(node, line_starts)
-                _, last_target_end = _node_span(node.targets[-1], line_starts)
-                rhs_eq = _find_eq_after(code, line_starts, last_target_end)
-                kept_src = b" = ".join(
-                    raw[t_start:t_end] for t_start, t_end in (_node_span(t, line_starts) for t in kept)
-                )
-                edits.append((start, end, kept_src + b" =" + raw[rhs_eq + 1 : end]))
-
-    if not edits:
-        return code
-
-    edits.sort(key=lambda item: item[0])
-    chunks: list[bytes] = []
-    cursor = 0
-    for start, end, replacement in edits:
+                start, end = line_start, end_line_end
+                replacement = b""
         chunks.append(raw[cursor:start])
         chunks.append(replacement)
         cursor = end
@@ -166,7 +163,9 @@ def _strip_path_assignments(code: str) -> str:
     """Remove INPUT_PATH/OUTPUT_PATH assignments, or return the code unchanged if that fails."""
     try:
         cleaned = _rewrite_path_assignments(code)
-        ast.parse(cleaned)
+        if cleaned != code:
+            # Parsing alone misses invalid scopes, such as a lost nonlocal binding.
+            compile(cleaned, "<spreadsheetbench>", "exec", dont_inherit=True)
     except Exception:
         return code
     return cleaned

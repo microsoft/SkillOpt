@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import tokenize
+from unittest.mock import patch
 
 import pytest
 
@@ -122,6 +124,64 @@ def test_mixed_chained_assignment_keeps_other_targets_and_parentheses():
     assert ns["saved"] == "dir/file.xlsx"
 
 
+def test_mixed_chains_use_one_token_stream_in_source_order():
+    code = (
+        'if True:\n'
+        '    inner = INPUT_PATH = "first"\n'
+        'prefix = "路径"; OUTPUT_PATH = outer = "second"\n'
+        'if True:\n'
+        '    a = INPUT_PATH = b = "last"\n'
+    )
+    with patch.object(tokenize, "generate_tokens", wraps=tokenize.generate_tokens) as streams:
+        cleaned = _strip_path_assignments(code)
+
+    assert "INPUT_PATH" not in cleaned and "OUTPUT_PATH" not in cleaned
+    namespace: dict[str, object] = {}
+    exec(cleaned, namespace)
+    assert [namespace[key] for key in ("inner", "outer", "a", "b")] == ["first", "second", "last", "last"]
+    assert streams.call_count <= 1
+
+
+def test_match_case_with_only_path_assignments_stays_valid():
+    code = (
+        "match value:\n"
+        "    case 0:\n"
+        '        INPUT_PATH: str = "in.xlsx"\n'
+        '        OUTPUT_PATH = "out.xlsx"\n'
+        "    case _:\n"
+        "        saved = INPUT_PATH\n"
+    )
+    cleaned = _strip_path_assignments(code)
+    assert ".xlsx" not in cleaned
+    assert "saved = INPUT_PATH" in cleaned
+    ast.parse(cleaned)
+
+
+def test_empty_input_is_unchanged():
+    assert _strip_path_assignments("") == ""
+
+
+def test_mixed_chain_preserves_a_multiline_subscript_target():
+    code = "box = [0]\nbox[\n    0\n] = INPUT_PATH = 7\n"
+    cleaned = _strip_path_assignments(code)
+    assert "INPUT_PATH" not in cleaned
+    namespace: dict[str, object] = {}
+    exec(cleaned, namespace)
+    assert namespace["box"] == [7]
+
+
+def test_keeps_code_when_stripping_would_remove_a_nonlocal_binding():
+    code = (
+        "def outer():\n"
+        '    INPUT_PATH = "input.xlsx"\n'
+        "    def inner():\n"
+        "        nonlocal INPUT_PATH\n"
+        "        return INPUT_PATH\n"
+    )
+    compile(code, "<original>", "exec", dont_inherit=True)
+    assert _strip_path_assignments(code) == code
+
+
 def test_returns_unparseable_code_unchanged():
     code = 'INPUT_PATH = (\n    "unterminated.xlsx"\n'
     assert _strip_path_assignments(code) == code
@@ -188,8 +248,10 @@ def test_run_generated_code_uses_runner_paths(tmp_path, newline):
     [
         "a = 1\rb = 2\nx = INPUT_PATH = s\n",
         "(\n    box\n    .value\n) = INPUT_PATH = 1\n",
+        "#\r#\nx = INPUT_PATH = 12345\ny                 = 0\n",
+        "box = [0]\ni = 0\n(box\n[i]) = INPUT_PATH = [7]\n",
     ],
-    ids=["mixed-line-endings", "parenthesized-multiline-target"],
+    ids=["mixed-line-endings", "parenthesized-multiline-target", "shifted-operator", "split-subscript"],
 )
 def test_returns_code_unchanged_when_rewrite_fails(code):
     ast.parse(code)
