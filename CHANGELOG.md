@@ -7,6 +7,13 @@ All notable changes to SkillOpt are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
+- **Weighted selection objectives** can combine task quality, cost, turns and
+  other measured metrics. Default selection stays unchanged unless you configure
+  `evaluation.gate_metric: named` and `evaluation.objective`. With a named
+  objective, each new skill-aware annotation (an empty appendix marker or
+  a notes flush) costs an extra selection rollout unless already cached.
+  Structured YAML now honors `optimizer.skill_aware_gate_appendix: false`
+  for every gate, so notes in that mode are applied after selection.
 - **Slow-update / meta-skill input budget and parse retries** (both off by
   default). `optimizer.longitudinal_traj_char_budget` caps the total characters of
   the trajectories in the longitudinal comparison: short trajectories stay whole and
