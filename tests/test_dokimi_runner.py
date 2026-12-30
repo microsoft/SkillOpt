@@ -164,6 +164,10 @@ assert not list(Path(os.environ["CLAUDE_CONFIG_DIR"]).iterdir())
 def test_timeout_stops_child_group(kwargs):
     kwargs["cli"].write_text("""
 import subprocess, sys, time
+import tempfile
+from pathlib import Path
+Path("scratch").write_text(tempfile.gettempdir())
+Path(tempfile.gettempdir(), "dummy-credential").touch()
 subprocess.Popen([sys.executable, '-c', '''
 import signal, time
 from pathlib import Path
@@ -179,6 +183,8 @@ time.sleep(6)
     with pytest.raises(RuntimeError, match="batch failed"):
         run_dokimi(**kwargs)
     assert (kwargs["cli"].parent / "stopped").exists()
+    scratch = Path((kwargs["cli"].parent / "scratch").read_text())
+    assert not (scratch / "dummy-credential").exists()
 
 
 def test_cleanup_scoped_to_new_task_networks(monkeypatch):
@@ -202,3 +208,11 @@ def test_cleanup_scoped_to_new_task_networks(monkeypatch):
         ("rm", "-f", "abc123"),
         ("network", "rm", f"dokimi-net-{label}"),
     ]
+
+
+def test_manifest_counts_agent_deadlines(kwargs, monkeypatch):
+    monkeypatch.setenv("AWS_REGION", "us-west-2")
+    cli = kwargs["cli"]
+    cli.write_text(cli.read_text().replace("'image': image", "'image': image, 'solver_timeout': 'killed after 2s, no result event'"))
+    _, _, run = run_dokimi(**kwargs)
+    assert json.loads((run / "manifest.json").read_text())["solver_timeouts"] == 1

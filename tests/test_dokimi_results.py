@@ -189,3 +189,17 @@ def test_pinned_live_sweep(tmp_path):
                        reps=1, tasks_root=tmp_path, out_dir=tmp_path, dokimi_commit=artifact["dokimi_commit"])
     assert [row["hard"] for row in rows] == [0, 1]
     assert all(row["metrics"]["cost_usd"] > 0 for row in rows)
+
+
+@pytest.mark.parametrize("extra", [
+    {"solver_timeout": "false"}, {"solver_timeout": ["invalid"]},
+    {"solver_started": False}, {"terminal_reason": "completed"},
+])
+def test_ambiguous_agent_timeout_aborts(sweep, extra):
+    artifact, options = sweep
+    row = artifact["results"][0]
+    row["returncode"] = 124
+    row["metrics"]["solver_timeout"] = "killed after 2s, no result event"
+    row["metrics"].update(extra)
+    with pytest.raises(ValueError):
+        validate_cells(artifact, **options)

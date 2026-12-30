@@ -93,7 +93,8 @@ The solver can read its own credentials. Use a scoped, short-lived token.
 On the pinned Claude harness the solver runs as UID 10001 with a temporary
 home. Docker exec supplies the token, region, provider flags, Claude settings,
 CA paths and rewritten proxy variables via a mode-0600 host environment file.
-With forwarding enabled the solver may receive IAM keys and copies of explicit
+The supervisor removes the CLI temporary directory on exit, including
+credential files left behind by an interrupted CLI. With forwarding enabled the solver may receive IAM keys and copies of explicit
 credential files. Dokimi copies credential and CA files with mode 0400 and
 removes them before verification. It copies the CLI, skill and task inputs
 into the container. This example has no host bind mounts or Docker socket

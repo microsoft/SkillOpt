@@ -95,7 +95,14 @@ def _validate_verdict(record: dict, key: tuple[str, int]) -> None:
     if reason is not None and reason not in ("completed", "success"):
         raise ValueError(f"Dokimi cell {key}: solver did not complete ({reason})")
     # The pinned Docker harness also uses 124 for verifier timeouts.
-    timeout = bool(metrics.get("solver_timeout"))
+    marker = metrics.get("solver_timeout")
+    timeout = marker is not None and marker is not False
+    if timeout:
+        known = isinstance(marker, str) and re.fullmatch(
+            r"killed after [0-9]+(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?s, no result event", marker,
+        )
+        if not known or reason is not None or metrics.get("solver_started") is False:
+            raise ValueError(f"Dokimi cell {key}: ambiguous solver timeout")
     if record.get("returncode") != (124 if timeout else 0) or (timeout and record["passed"]):
         raise ValueError(f"Dokimi cell {key}: harness exit {record.get('returncode')}")
     operations = record["operations"]

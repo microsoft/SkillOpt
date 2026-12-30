@@ -9,6 +9,7 @@ import select
 import signal
 import subprocess
 import sys
+import tempfile
 
 
 def _stop_group(process: subprocess.Popen) -> None:
@@ -52,7 +53,10 @@ def _cleanup(pid: int, tasks: list[str], existing: set[str]) -> None:
 def main(argv: list[str]) -> int:
     tasks = argv[0].split(",") if argv[0] else []
     existing = _networks() if tasks else set()
-    with subprocess.Popen(argv[1:], stdin=subprocess.DEVNULL, start_new_session=True) as cli:
+    # SIGTERM can bypass the CLI's own cleanup of Docker --env-file secrets.
+    with tempfile.TemporaryDirectory(prefix="skillopt-dokimi-") as scratch, subprocess.Popen(
+        argv[1:], stdin=subprocess.DEVNULL, start_new_session=True, env={**os.environ, "TMPDIR": scratch},
+    ) as cli:
         try:
             while cli.poll() is None:
                 # Only the SkillOpt parent holds the write end. EOF covers a
@@ -61,7 +65,7 @@ def main(argv: list[str]) -> int:
                     return 1
             return cli.returncode
         finally:
-            if cli.returncode is None:
+            if cli.returncode != 0:
                 _stop_group(cli)
             if tasks and cli.returncode:
                 _cleanup(cli.pid, tasks, existing)
