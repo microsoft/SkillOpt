@@ -7,6 +7,14 @@ All notable changes to SkillOpt are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
+- **Pluggable transcript sources, backends, and public harvest helpers** (#314):
+  support discovering external transcript harvesters via the
+  `skillopt_sleep.sources` entry-point group or in-memory `register_source()`,
+  and external replay/optimizer backends via `skillopt_sleep.backends` or
+  `register_backend()`. Add `--source-module pkg.mod:func` and `--backend-module
+  pkg.mod:Class` flags for standalone adapters. Expose standard harvest helpers
+  (`is_headless_replay`, `is_agent_session`, `is_meta_prompt`, `detect_feedback`,
+  `redact_secrets`) in `skillopt_sleep.harvest` for external harvesters.
 - **Slow-update / meta-skill input budget and parse retries** (both off by
   default). `optimizer.longitudinal_traj_char_budget` caps the total characters of
   the trajectories in the longitudinal comparison: short trajectories stay whole and
