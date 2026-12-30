@@ -115,7 +115,8 @@ class SpreadsheetBenchAdapter(EnvAdapter):
                         existing.append(json.loads(line))
                     except (ValueError, RecursionError, TypeError):
                         pass
-            if existing:
+            done_ids = {str(row["id"]) for row in existing if isinstance(row, dict) and "id" in row}
+            if existing and all(str(item["id"]) in done_ids for item in items):
                 return existing
 
         if self.mode in ("single", "multi"):

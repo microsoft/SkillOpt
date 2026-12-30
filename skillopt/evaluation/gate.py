@@ -73,7 +73,10 @@ def compute_semantic_density(
             skill = skill[:s_idx] + skill[e_idx + len(end):]
 
     import re
-    words = re.findall(r'[a-zA-Z0-9]+', skill.lower())
+    # Each CJK, kana or hangul character counts as one word. Otherwise a skill
+    # written mostly in those scripts had only its few ASCII words in the
+    # denominator, so one English keyword made its density look several times higher.
+    words = re.findall(r'[a-zA-Z0-9]+|[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]', skill.lower())
     if not words:
         return 0.0
     

@@ -2,9 +2,9 @@
 import pytest
 
 from skillopt_sleep.llm_miner import _digest_to_prompt
-from skillopt_sleep.mine import heuristic_mine, mine
+from skillopt_sleep.mine import dedup_tasks, heuristic_mine, mine
 from skillopt_sleep.tasks_file import load_tasks_file, make_tasks_payload, write_tasks_file
-from skillopt_sleep.types import SessionDigest
+from skillopt_sleep.types import SessionDigest, TaskRecord
 
 CASES = [
     ("durable", "For all future status reports, use bullet points.",
@@ -59,3 +59,37 @@ def test_paired_scope_evidence_survives_public_mine_and_dedup(case, tmp_path):
         assert digest.user_prompts[-1] in context_by_session[digest.session_id]
     assert digests[0].user_prompts[-1] in record.context_excerpt
     assert digests[1].user_prompts[-1] not in record.context_excerpt
+
+
+@pytest.mark.parametrize("count", [8, 9, 40])
+def test_repeated_tasks_bound_review_excerpts_but_keep_all_sources(count, tmp_path):
+    digests = [
+        SessionDigest(
+            session_id=f"session-{i}",
+            project="synthetic",
+            started_at="2026-01-01T00:00:00Z",
+            user_prompts=["Prepare a project report.", f"Follow-up {i}"],
+        )
+        for i in range(count)
+    ]
+    tasks = mine(digests, val_fraction=0, test_fraction=0)
+    path = write_tasks_file(str(tmp_path / "tasks.json"), make_tasks_payload(tasks, project="synthetic"))
+    records, _ = load_tasks_file(path)
+    assert len(records) == 1
+    record = records[0]
+    assert record.source_sessions == [d.session_id for d in digests]
+    assert list(record.context_by_session) == record.source_sessions[:8]
+    assert record.context_excerpt == record.context_by_session["session-0"]
+
+
+def test_premerged_session_excerpts_keep_updates_to_retained_ids():
+    contexts = {f"s{i}": str(i) for i in range(10)}
+    first = TaskRecord("t", "project", "intent", context_excerpt="replay", context_by_session=contexts)
+    update = TaskRecord("t", "project", "intent", context_by_session={"s9": "outside", "s1": "updated"})
+
+    record, = dedup_tasks([first, update])
+
+    assert list(record.context_by_session) == list(contexts)[:8]
+    assert record.context_by_session["s1"] == "updated"
+    assert record.context_excerpt == "replay"
+    assert contexts["s1"] == "1"

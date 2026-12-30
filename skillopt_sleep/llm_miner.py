@@ -52,7 +52,9 @@ def _mk_task(d: SessionDigest, obj: Dict[str, Any], idx: int) -> TaskRecord | No
     # and outrank the checks; only a real string counts as a rubric.
     rubric_raw = obj.get("rubric")
     rubric = rubric_raw.strip() if isinstance(rubric_raw, str) else ""
-    satisfied = bool(obj.get("satisfied", False))
+    # Only a JSON true counts as satisfied. bool() would read any non-empty
+    # string, such as "false" or "no", as true.
+    satisfied = obj.get("satisfied", False) is True
 
     # Keep only well-formed checks: the scorer runs these verbatim during
     # replay, so a max_chars/min_chars with a non-integer arg (or an arg-less

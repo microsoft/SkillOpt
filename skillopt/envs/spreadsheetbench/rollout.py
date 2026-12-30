@@ -13,6 +13,7 @@ import glob as _glob
 import json
 import os
 import shutil
+import stat
 import tempfile
 import time
 import traceback
@@ -211,6 +212,146 @@ def _auto_verify_output(
     return report
 
 
+def _task_type(instruction_type: str | None) -> str:
+    itype = (instruction_type or "").lower()
+    if "cell" in itype:
+        return "cell_level"
+    if "sheet" in itype:
+        return "sheet_level"
+    return "other"
+
+
+def _task_details(item: dict, data_root: str) -> tuple[str, str, str, str, str]:
+    instruction = item["instruction"]
+    instruction_type = item.get("instruction_type", "")
+    answer_position = item.get("answer_position", "")
+    answer_sheet = item.get("answer_sheet", "")
+    if answer_position and answer_sheet and "!" not in answer_position:
+        answer_position = f"{answer_sheet}!{answer_position}"
+    task_type = _task_type(instruction_type)
+    sp = item.get("spreadsheet_path", f"spreadsheet/{item['id']}")
+    task_dir = sp if os.path.isabs(sp) else os.path.join(data_root, sp)
+    return instruction, instruction_type, answer_position, task_type, task_dir
+
+
+def _directory_identity(info: os.stat_result) -> tuple[int, int] | None:
+    return (info.st_dev, info.st_ino) if info.st_ino else None
+
+
+def _folder_keys(path: str) -> set[str]:
+    return {p.lower().rstrip(".") for p in (path, os.path.realpath(path))}
+
+
+def _completed_folders(out_root: str, done_ids: set[str]) -> tuple[set[tuple[int, int]], set[str], set[str]]:
+    """Identify completed directories, including the targets of directory links."""
+    identities: set[tuple[int, int]] = set()
+    all_keys: set[str] = set()
+    uncertain_keys: set[str] = set()
+    for task_id in done_ids:
+        try:
+            folder = _confined_task_out_dir(out_root, task_id)
+        except ValueError:
+            continue
+        try:
+            identity = _directory_identity(os.stat(folder))
+        except (FileNotFoundError, NotADirectoryError, ValueError):
+            continue
+        except OSError:
+            identity = None
+        keys = _folder_keys(folder)
+        all_keys.update(keys)
+        if identity is None:
+            uncertain_keys.update(keys)
+        else:
+            identities.add(identity)
+    return identities, all_keys, uncertain_keys
+
+
+def _stale_output_paths(
+    item: dict,
+    data_root: str,
+    out_root: str,
+    done_folders: set[tuple[int, int]],
+    done_keys: set[str],
+    uncertain_keys: set[str],
+    remove_solution: bool,
+) -> list[str]:
+    """Files the task would take as its own output, or [] to leave its folder alone."""
+    task_id = str(item["id"])
+    try:
+        task_out_dir = _confined_task_out_dir(out_root, task_id)
+        info = os.lstat(task_out_dir)
+    except (ValueError, FileNotFoundError, NotADirectoryError):
+        return []
+    junction_tag = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None)  # Windows only
+    if not stat.S_ISDIR(info.st_mode) or (
+        junction_tag is not None and getattr(info, "st_reparse_tag", 0) == junction_tag
+    ):
+        return []  # a symlink or junction may point at another task's folder
+    # If a filesystem omits file IDs, also protect possible aliases of the
+    # resolved directory, including ones that differ in case or trailing dots.
+    identity = _directory_identity(info)
+    fallback_keys = done_keys if identity is None else uncertain_keys
+    if identity in done_folders or (fallback_keys and not _folder_keys(task_out_dir).isdisjoint(fallback_keys)):
+        return []
+
+    try:
+        _, _, _, _, task_dir = _task_details(item, data_root)
+        cases = _find_test_cases(task_dir)
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        return []  # the worker reports invalid task data through its usual path
+    names = [f"{no}_pred.xlsx" for no, _, _ in cases]
+    if remove_solution and len(cases) > 1:
+        names.append("solution.py")
+    return [os.path.join(task_out_dir, name) for name in names]
+
+
+def _remove_stale_outputs(
+    items: list[dict],
+    data_root: str,
+    out_root: str,
+    done_ids: set[str],
+    *,
+    remove_solution: bool = False,
+) -> tuple[list[dict], list[tuple[dict, OSError]]]:
+    """Delete outputs an earlier run left in these tasks' folders.
+
+    The eval loop takes an existing ``<no>_pred.xlsx`` (and, for ReAct,
+    ``solution.py``) as this run's output, so a file from an interrupted run
+    would be scored instead of the new one. This runs before any task in the
+    batch starts, so tasks never remove each other's files.
+
+    Returns the items to run, and the items whose old files could not be
+    removed with the error.
+    """
+    done_folders, done_keys, uncertain_keys = _completed_folders(out_root, done_ids)
+    to_run: list[dict] = []
+    failed: list[tuple[dict, OSError]] = []
+    for item in items:
+        try:
+            for path in _stale_output_paths(
+                item, data_root, out_root, done_folders, done_keys, uncertain_keys, remove_solution
+            ):
+                try:
+                    os.remove(path)
+                except FileNotFoundError:
+                    pass
+        except OSError as exc:
+            print(f"    id={item['id']} FAIL  could not remove an earlier run's output: {exc}")
+            failed.append((item, exc))
+        else:
+            to_run.append(item)
+    return to_run, failed
+
+
+def _cleanup_error_category(item: dict) -> dict:
+    instruction_type = item.get("instruction_type", "")
+    return {
+        "instruction_type": instruction_type,
+        "task_type": _task_type(instruction_type) if isinstance(instruction_type, str) else "other",
+    }
+
+
 # ── Per-task worker ──────────────────────────────────────────────────────────
 
 
@@ -236,26 +377,7 @@ def process_one(
     # code-execution path runs. (Sanitizing only the mkdtemp prefix let such an
     # id continue on to the destination derived from the raw value.)
     unsafe_task_id = not _is_safe_task_id(task_id)
-    instruction = item["instruction"]
-    instruction_type = item.get("instruction_type", "")
-    answer_position = item.get("answer_position", "")
-    answer_sheet = item.get("answer_sheet", "")
-    if answer_position and answer_sheet and "!" not in answer_position:
-        answer_position_eval = f"{answer_sheet}!{answer_position}"
-    else:
-        answer_position_eval = answer_position
-
-    # Determine task_type from instruction_type
-    itype_lower = (instruction_type or "").lower()
-    if "cell" in itype_lower:
-        task_type = "cell_level"
-    elif "sheet" in itype_lower:
-        task_type = "sheet_level"
-    else:
-        task_type = "other"
-
-    sp = item.get("spreadsheet_path", f"spreadsheet/{task_id}")
-    task_dir = sp if os.path.isabs(sp) else os.path.join(data_root, sp)
+    instruction, instruction_type, answer_position_eval, task_type, task_dir = _task_details(item, data_root)
 
     result = {
         "id": task_id,
@@ -555,6 +677,8 @@ def run_spreadsheet_batch(
 
     ex = ThreadPoolExecutor(max_workers=max_api_workers)
     try:
+        pending, cleanup_failed = _remove_stale_outputs(pending, data_root, out_root, done_ids, remove_solution=True)
+        results.extend(dict(_error_result(it, exc), **_cleanup_error_category(it)) for it, exc in cleanup_failed)
         futs = {ex.submit(_run_one, it): it for it in pending}
         pending_futs = set(futs)
         finished = 0
@@ -632,25 +756,7 @@ def process_one_codegen(
     # Same gate as process_one: validate before the data root is read, before
     # the persistent destination exists, and before the LLM / code-exec path.
     unsafe_task_id = not _is_safe_task_id(task_id)
-    instruction = item["instruction"]
-    instruction_type = item.get("instruction_type", "")
-    answer_position = item.get("answer_position", "")
-    answer_sheet = item.get("answer_sheet", "")
-    if answer_position and answer_sheet and "!" not in answer_position:
-        answer_position_eval = f"{answer_sheet}!{answer_position}"
-    else:
-        answer_position_eval = answer_position
-
-    itype_lower = (instruction_type or "").lower()
-    if "cell" in itype_lower:
-        task_type = "cell_level"
-    elif "sheet" in itype_lower:
-        task_type = "sheet_level"
-    else:
-        task_type = "other"
-
-    sp = item.get("spreadsheet_path", f"spreadsheet/{task_id}")
-    task_dir = sp if os.path.isabs(sp) else os.path.join(data_root, sp)
+    instruction, instruction_type, answer_position_eval, task_type, task_dir = _task_details(item, data_root)
 
     result = {
         "id": task_id,
@@ -982,6 +1088,8 @@ def run_spreadsheet_batch_codegen(
 
     ex = ThreadPoolExecutor(max_workers=max_api_workers)
     try:
+        pending, cleanup_failed = _remove_stale_outputs(pending, data_root, out_root, done_ids)
+        results.extend(dict(_error_result(it, exc), **_cleanup_error_category(it)) for it, exc in cleanup_failed)
         futs = {ex.submit(_run_one, it): it for it in pending}
         pending_futs = set(futs)
         finished = 0

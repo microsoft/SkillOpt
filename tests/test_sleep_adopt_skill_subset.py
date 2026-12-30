@@ -395,6 +395,31 @@ class TestLegacyAdoptionIsConfinedToTheStagedRoots(unittest.TestCase):
                 import shutil
                 shutil.rmtree(outside_root, ignore_errors=True)
 
+    def test_only_the_managed_skill_is_accepted_in_a_missing_skills_directory(self):
+        from skillopt_sleep.config import load_config
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = os.path.join(_canonical(tmp), "project")
+            cfg = load_config(
+                invoked_project=project, claude_home=os.path.join(_canonical(tmp), "home"),
+            )
+            staging = write_staging(
+                project,
+                report=SleepReport(night=1, project=project, accepted=True),
+                proposed_skill="# skill v1\n",
+                proposed_memory=None,
+                live_skill_path=cfg.managed_skill_path(),
+                live_memory_path="",
+                report_md="# report\n",
+            )
+            self._retarget(staging, "skill", os.path.join(cfg.skills_dir, "other", "SKILL.md"))
+
+            with self.assertRaises(StagingError) as ctx:
+                adopt(staging, cfg=cfg)
+
+            self.assertIn("outside the allowed skill roots", str(ctx.exception))
+            self.assertFalse(os.path.exists(cfg.skills_dir))
+
     def test_legacy_adoption_accepts_caller_explicit_target_outside_native_roots(self):
         with tempfile.TemporaryDirectory() as tmp:
             live_root = os.path.join(_canonical(tmp), "live")

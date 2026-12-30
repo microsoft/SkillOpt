@@ -28,6 +28,7 @@ from skillopt.envs.task_output import (
     task_output_segment,
 )
 from skillopt.model import chat_optimizer
+from skillopt.optimizer.appendix import APPENDIX_END, APPENDIX_START
 from skillopt.prompts import load_prompt
 from skillopt.utils import extract_json
 
@@ -85,12 +86,19 @@ def _strip_all_slow_update_fields(skill: str) -> str:
     return skill.rstrip()
 
 
+def _strip_protected_markers(text: str) -> str:
+    """Remove protected-region markers so guidance cannot close the region early."""
+    for marker in (SLOW_UPDATE_START, SLOW_UPDATE_END, APPENDIX_START, APPENDIX_END):
+        text = text.replace(marker, "")
+    return text
+
+
 def replace_slow_update_field(skill: str, new_content: str) -> str:
     # Remove all existing slow update regions first to guarantee exactly one.
     skill = _strip_all_slow_update_fields(skill)
     block = (
         f"\n\n{SLOW_UPDATE_START}\n"
-        f"{new_content.strip()}\n"
+        f"{_strip_protected_markers(new_content).strip()}\n"
         f"{SLOW_UPDATE_END}\n"
     )
     return skill + block
@@ -495,10 +503,11 @@ def run_slow_update(
                 stage="slow_update",
             )
             result = extract_json(response)
-            if result and result.get("slow_update_content"):
+            content = str(result.get("slow_update_content") or "").strip() if result else ""
+            if content:
                 return {
                     "reasoning": str(result.get("reasoning", "")).strip(),
-                    "slow_update_content": str(result["slow_update_content"]).strip(),
+                    "slow_update_content": content,
                 }
             if parse_retries:
                 print(
