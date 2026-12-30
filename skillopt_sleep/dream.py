@@ -153,6 +153,7 @@ def dream_consolidate(
     evolve_memory: bool = True,
     night: int = 1,
     budget_exhausted: Optional[Callable[[], bool]] = None,
+    min_decidable_coverage: float = 0.5,
     edit_ablation_queue: Optional[List[Callable[[], bool]]] = None,
     skill_name: str = "",
 ) -> ConsolidationResult:
@@ -195,6 +196,7 @@ def dream_consolidate(
         rollouts_k=dream_rollouts, evolve_skill=evolve_skill,
         evolve_memory=evolve_memory, night=night,
         budget_exhausted=budget_exhausted,
+        min_decidable_coverage=min_decidable_coverage,
         edit_ablation_queue=edit_ablation_queue,
         skill_name=skill_name,
     )

@@ -33,6 +33,8 @@ def replay_one(backend: Backend, task: TaskRecord, skill: str, memory: str,
     (task, skill, memory) in the attempt cache — without it all K rollouts
     collapse to one cached response and the contrastive signal is always 0.
     It is forwarded on both the text route and the tool route."""
+    if hasattr(backend, "replay_agentic_task"):
+        return backend.replay_agentic_task(task, skill, memory, sample_id=sample_id)
     import time
     tools = _required_tools(task)
     tools_called: List[str] = []
@@ -172,12 +174,81 @@ def replay_batch(
     return results
 
 
-def aggregate_scores(pairs: List[Tuple[TaskRecord, ReplayResult]]) -> Tuple[float, float]:
+def aggregate_scores(
+    pairs: List[Tuple[TaskRecord, ReplayResult]],
+    *,
+    exclude_inconclusive: bool = False,
+) -> Tuple[float, float]:
     if not pairs:
         return 0.0, 0.0
+    if exclude_inconclusive:
+        valid = [r for _t, r in pairs if getattr(r, "outcome", "") != "inconclusive"]
+        if not valid:
+            return 0.0, 0.0
+        hard = sum(r.hard for r in valid) / len(valid)
+        soft = sum(r.soft for r in valid) / len(valid)
+        return hard, soft
     hard = sum(r.hard for _t, r in pairs) / len(pairs)
     soft = sum(r.soft for _t, r in pairs) / len(pairs)
     return hard, soft
+
+
+def pairwise_aggregate_scores(
+    base_pairs: List[Tuple[TaskRecord, ReplayResult]],
+    cand_pairs: List[Tuple[TaskRecord, ReplayResult]],
+) -> Tuple[Tuple[float, float], Tuple[float, float], int, int, float]:
+    """Compare baseline and candidate over comparable task IDs.
+
+    Pairwise exclusion (excluding a task from both baseline and candidate) is
+    strictly limited to environmental/harness limits that the candidate could
+    not produce:
+    - ``outcome == "inconclusive"`` on BOTH sides, or
+    - ``inconclusive_reason in {"budget_exhausted", "fixture_failure"}`` on either side.
+
+    A candidate-only timeout, infra crash, or runner-inconclusive result where
+    the baseline was decidable is NOT excluded pairwise; the candidate is scored
+    with its result (hard=0.0, soft=0.0) so candidate failures are not dropped.
+    Returns ``((base_hard, base_soft), (cand_hard, cand_soft), n_decidable, n_total, coverage)``.
+    """
+    all_ids = list(dict.fromkeys([t.id for t, _r in base_pairs] + [t.id for t, _r in cand_pairs]))
+    n_total = len(all_ids)
+    if n_total == 0:
+        return (0.0, 0.0), (0.0, 0.0), 0, 0, 1.0
+
+    base_by_id = {t.id: r for t, r in base_pairs}
+    cand_by_id = {t.id: r for t, r in cand_pairs}
+    env_reasons = {"budget_exhausted", "fixture_failure"}
+
+    shared_ids: List[str] = []
+    both_decidable_ids: List[str] = []
+    for tid in all_ids:
+        b_r = base_by_id.get(tid)
+        c_r = cand_by_id.get(tid)
+        if b_r is None or c_r is None:
+            continue
+        b_inc = getattr(b_r, "outcome", "") == "inconclusive"
+        c_inc = getattr(c_r, "outcome", "") == "inconclusive"
+        b_reason = str(getattr(b_r, "inconclusive_reason", "") or "")
+        c_reason = str(getattr(c_r, "inconclusive_reason", "") or "")
+
+        # Exclude pairwise only if both are inconclusive or either is an env/harness limit
+        if (b_inc and c_inc) or (b_reason in env_reasons) or (c_reason in env_reasons):
+            continue
+
+        shared_ids.append(tid)
+        if not b_inc and not c_inc:
+            both_decidable_ids.append(tid)
+
+    n_decidable = len(shared_ids)
+    coverage = len(both_decidable_ids) / n_total if n_total > 0 else 1.0
+    if n_decidable == 0:
+        return (0.0, 0.0), (0.0, 0.0), 0, n_total, coverage
+
+    base_hard = sum(base_by_id[tid].hard for tid in shared_ids) / n_decidable
+    base_soft = sum(base_by_id[tid].soft for tid in shared_ids) / n_decidable
+    cand_hard = sum(cand_by_id[tid].hard for tid in shared_ids) / n_decidable
+    cand_soft = sum(cand_by_id[tid].soft for tid in shared_ids) / n_decidable
+    return (base_hard, base_soft), (cand_hard, cand_soft), n_decidable, n_total, coverage
 
 
 def aggregate_cost(pairs: List[Tuple[TaskRecord, ReplayResult]]) -> Tuple[float, float]:
