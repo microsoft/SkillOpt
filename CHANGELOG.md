@@ -168,6 +168,13 @@ All notable changes to SkillOpt are documented here. This project adheres to
   and evidence that accuracy and saved artifacts are unchanged.
 
 ### Fixed
+- **LiveMathematicianBench answers that start with the word "A"**: an answer such as
+  `A finite group ...` or `A contradiction, so the answer is B` was scored as choice A.
+  A bare `A` or `I` is now read as a label only when the rest of the answer fits one,
+  and an answer that names two choices (`A or B`, `B / C`) is no longer scored as the
+  first (#608). An unmarked `A` or `I` followed by other text (`A $2$` when the choice is
+  `2`) is no longer read as a label either, nor is a lowercase one (`a is prime`).
+  Reproducibility: scores can only stay the same or go down relative to earlier runs.
 - Chat backends that use the Responses API now send multimodal user content
   as input parts. Text parts become `input_text` and image parts become
   `input_image`, instead of the Python repr of the parts list.
