@@ -59,3 +59,23 @@ def test_equal_numbers_written_differently_match(prediction, gold):
 )
 def test_different_numbers_still_do_not_match(prediction, gold):
     assert evaluate(prediction, gold)["em"] == 0.0
+
+
+@pytest.mark.parametrize(
+    ("prediction", "gold"),
+    [
+        ("[44, 231.52]", "[44.00,231.52]"),
+        ("[2.81,0.03,8.706]", "[2.81, 0.030, 8.706]"),
+        ("[374443, 381327]", "[374,443, 381,327]"),
+    ],
+)
+def test_numeric_lists_keep_answer_boundaries(prediction, gold):
+    result = evaluate(prediction, gold)
+    assert result["em"] == 1.0
+    assert result["f1"] == 1.0
+
+
+def test_numeric_list_is_not_a_single_concatenated_number():
+    result = evaluate("20170.69", "[2017,0.69]")
+    assert result["em"] == 0.0
+    assert result["f1"] == 0.0

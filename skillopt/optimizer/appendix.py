@@ -74,7 +74,8 @@ def _dedupe_preserve_order(notes: list[str]) -> list[str]:
 
 
 def has_appendix_field(skill: str) -> bool:
-    return APPENDIX_START in skill and APPENDIX_END in skill
+    start = skill.find(APPENDIX_START)
+    return start != -1 and skill.find(APPENDIX_END, start + len(APPENDIX_START)) != -1
 
 
 def _render_block(notes: list[str]) -> str:
@@ -98,26 +99,42 @@ def inject_empty_appendix_field(skill: str) -> str:
     return skill.rstrip() + block
 
 
+def _appendix_block_bodies(skill: str) -> list[str]:
+    """Return the text between every START/END marker pair, in document order."""
+    bodies: list[str] = []
+    pos = 0
+    while True:
+        start = skill.find(APPENDIX_START, pos)
+        if start == -1:
+            break
+        end = skill.find(APPENDIX_END, start)
+        if end == -1:
+            break
+        bodies.append(skill[start + len(APPENDIX_START) : end])
+        pos = end + len(APPENDIX_END)
+    return bodies
+
+
 def extract_appendix_notes(skill: str) -> list[str]:
-    """Return the current appendix notes as a list of strings (no markers/heading)."""
-    start = skill.find(APPENDIX_START)
-    end = skill.find(APPENDIX_END)
-    if start == -1 or end == -1:
-        return []
-    inner = skill[start + len(APPENDIX_START):end].strip()
+    """Return the current appendix notes as a list of strings (no markers/heading).
+
+    Notes are read from every appendix block, so a second block is not dropped
+    when ``append_to_appendix_field`` rewrites the skill.
+    """
     notes: list[str] = []
-    for raw_line in inner.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        if line == APPENDIX_HEADING or line.lstrip("#").strip() == APPENDIX_HEADING.lstrip("#").strip():
-            continue
-        if line.startswith(_NOTE_BULLET_PREFIX):
-            line = line[len(_NOTE_BULLET_PREFIX):].strip()
-        elif line.startswith("-") or line.startswith("*"):
-            line = line[1:].strip()
-        if line:
-            notes.append(line)
+    for body in _appendix_block_bodies(skill):
+        for raw_line in body.strip().splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if line == APPENDIX_HEADING or line.lstrip("#").strip() == APPENDIX_HEADING.lstrip("#").strip():
+                continue
+            if line.startswith(_NOTE_BULLET_PREFIX):
+                line = line[len(_NOTE_BULLET_PREFIX) :].strip()
+            elif line.startswith("-") or line.startswith("*"):
+                line = line[1:].strip()
+            if line:
+                notes.append(line)
     return notes
 
 

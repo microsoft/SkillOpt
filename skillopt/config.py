@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import copy
 import os
+import warnings
 from typing import Any
 
 import yaml
@@ -435,4 +436,27 @@ def load_config(
     cfg = _load_yaml(path)
     if overrides:
         apply_overrides(cfg, overrides)
+    _warn_on_unused_keys(cfg)
     return cfg
+
+
+# Keys the config accepts but no code reads. Setting one has no effect, so the
+# loader says so rather than leaving the user to assume it applies.
+_UNUSED_CONFIG_KEYS = {
+    "optimizer.meta_learning_rate": "meta_edit_budget",
+}
+
+
+def _warn_on_unused_keys(cfg: dict) -> None:
+    for dotted, flat in _UNUSED_CONFIG_KEYS.items():
+        section, subkey = dotted.split(".", 1)
+        present = (
+            isinstance(cfg.get(section), dict) and subkey in cfg[section]
+        ) or flat in cfg
+        if present:
+            warnings.warn(
+                f"config key {dotted!r} is accepted but has no effect; "
+                "remove it or the setting will be ignored",
+                UserWarning,
+                stacklevel=3,
+            )

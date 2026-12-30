@@ -11,6 +11,6 @@ Synthetic fixtures, not user data or human preference labels.
 | Ambiguous | uncertainty and absence of durable consent | withhold pending clarification |
 
 The tests call the real prompt constructor, heuristic miner, and public mine/dedup path. They make no model calls and do not mock a successful semantic inference.
-Four passing prompt checks and four individual-record checks are expected. Four strict xfails express the proposed retention contract: same-intent dedup currently merges source IDs, but not the second record's scope evidence.
+Four prompt checks and four individual-record checks cover the evidence before deduplication. Four task-file round-trip checks verify that same-intent deduplication keeps both session IDs and their excerpts in `context_by_session`. Replay still uses the first record's `context_excerpt`.
 
-A task surviving mining is not proof of a skill update. The current matrix detects evidence loss only. Persistence-policy labels above are expectations for discussion, not code outputs. Clean-context replay and model-level preference inference are outside this patch. No production code is changed.
+The matrix checks evidence retention through mining and serialization. The persistence-policy labels above describe proposed uses of that evidence.

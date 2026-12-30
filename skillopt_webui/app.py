@@ -19,9 +19,6 @@ from urllib.parse import urlparse
 import gradio as gr
 import yaml
 
-from skillopt.config import flatten_config
-from skillopt.config import load_config as load_merged_config
-
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -177,15 +174,15 @@ def config_preview(path: str) -> str:
 
 
 def _can_connect_to_url(url: str, timeout: float = 0.5) -> bool:
-    parsed = urlparse(url)
-    host = parsed.hostname
-    if not host:
-        return False
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
     try:
+        parsed = urlparse(url)
+        host = parsed.hostname
+        if not host:
+            return False
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
         with socket.create_connection((host, port), timeout=timeout):
             return True
-    except OSError:
+    except (OSError, ValueError):  # ValueError: a malformed URL or port
         return False
 
 
@@ -226,6 +223,40 @@ def build_training_env() -> dict[str, str]:
     return env
 
 
+def _load_training_config(config_file: str, cfg_options: list[str]) -> dict:
+    """Load the config the way the launched ``scripts/train.py`` will, so the
+    role backends that ``model.backend`` selects are the ones checked."""
+    from scripts import train as train_script
+
+    argv = ["--config", config_file]
+    if cfg_options:
+        argv += ["--cfg-options", *cfg_options]
+    return train_script.load_config(train_script.parse_args(argv))
+
+
+def _role_backends(cfg: dict) -> dict[str, str]:
+    """Each role's backend, normalized and checked as set_optimizer_backend and
+    set_target_backend do (e.g. ``qwen`` -> ``qwen_chat``)."""
+    from skillopt.model.backend_config import (
+        SUPPORTED_OPTIMIZER_BACKENDS,
+        SUPPORTED_TARGET_BACKENDS,
+    )
+    from skillopt.model.common import normalize_backend_name
+
+    backends = {}
+    for role, supported in (
+        ("optimizer", SUPPORTED_OPTIMIZER_BACKENDS),
+        ("target", SUPPORTED_TARGET_BACKENDS),
+    ):
+        backend = normalize_backend_name(cfg.get(f"{role}_backend") or "openai_chat")
+        if backend not in supported:
+            raise ValueError(
+                f"Unsupported {role} backend: {backend!r}. Supported values are {', '.join(sorted(supported))}."
+            )
+        backends[role] = backend
+    return backends
+
+
 def validate_training_config(
     config_path: str,
     overrides: dict,
@@ -238,34 +269,39 @@ def validate_training_config(
         if value is not None and value != ""
     ]
     try:
-        config_file = _resolve_project_path(config_path, subdir="configs")
-        cfg = flatten_config(load_merged_config(str(config_file), cfg_options))
+        _resolve_project_path(config_path, subdir="configs")
+        # Load the path the launch passes (cwd PROJECT_ROOT), not its resolved
+        # target: a config's _base_ files are found next to the path as given.
+        cfg = _load_training_config(str(PROJECT_ROOT / config_path), cfg_options)
+        backends = _role_backends(cfg)
     except Exception as exc:
         return f"❌ Invalid config: {exc}"
 
+    # configure_azure_openai strips config values; environment values are used as given.
     shared_endpoint = (
-        cfg.get("azure_openai_endpoint")
-        or cfg.get("azure_endpoint")
+        str(cfg.get("azure_openai_endpoint") or cfg.get("azure_endpoint") or "").strip()
         or env.get("AZURE_OPENAI_ENDPOINT")
     )
     missing_openai_roles = []
     for role in ("optimizer", "target"):
-        if cfg.get(f"{role}_backend") != "openai_chat":
+        if backends[role] != "openai_chat":
             continue
         role_endpoint = (
-            cfg.get(f"{role}_azure_openai_endpoint")
+            str(cfg.get(f"{role}_azure_openai_endpoint") or "").strip()
             or env.get(f"{role.upper()}_AZURE_OPENAI_ENDPOINT")
+            or env.get(f"AZURE_OPENAI_{role.upper()}_ENDPOINT")
             or shared_endpoint
         )
         if not role_endpoint:
             missing_openai_roles.append(role)
     if missing_openai_roles:
-        configured_backend = cfg.get("model_backend")
         detail = ""
-        if configured_backend in {"qwen", "qwen_chat"}:
+        target_backend = backends["target"]
+        if target_backend != "openai_chat":  # so only the optimizer is missing
             detail = (
-                "\nNote: model.backend is qwen, but explicit optimizer_backend/"
-                "target_backend values are still openai_chat."
+                f"\nNote: the target uses {target_backend}, but the optimizer "
+                "still uses openai_chat. Set model.optimizer_backend to use "
+                "another backend for the optimizer."
             )
         return (
             "❌ Model backend is not ready: missing Azure/OpenAI-compatible endpoint "
@@ -276,18 +312,17 @@ def validate_training_config(
         )
 
     qwen_failures = []
-    qwen_shared = (
-        cfg.get("qwen_chat_base_url")
-        or env.get("QWEN_CHAT_BASE_URL")
-        or "http://localhost:8000/v1"
-    )
     for role in ("optimizer", "target"):
-        if cfg.get(f"{role}_backend") != "qwen_chat":
+        if backends[role] != "qwen_chat":
             continue
+        # As configure_qwen_chat does: a configured URL (stripped) beats the
+        # environment, which the backend read when it was imported.
+        configured = cfg.get(f"{role}_qwen_chat_base_url") or cfg.get("qwen_chat_base_url")
         base_url = (
-            cfg.get(f"{role}_qwen_chat_base_url")
+            str(configured or "").strip()
             or env.get(f"{role.upper()}_QWEN_CHAT_BASE_URL")
-            or qwen_shared
+            or env.get("QWEN_CHAT_BASE_URL")
+            or "http://localhost:8000/v1"
         )
         if not _can_connect_to_url(str(base_url)):
             qwen_failures.append(f"{role}={base_url}")

@@ -97,7 +97,10 @@ def recall_similar(
             blocked.add(t.derived_from)
     new_tok = [_tokens(t.intent) for t in new_tasks]
     scored = []
-    for h in history:
+    seen: set[str] = set()
+    # A recurring request is archived once per night under the same id. Score
+    # its newest copy only, so one task cannot fill several of the k slots.
+    for h in reversed(history):
         if h.id in blocked or task_content_key(h) in blocked_keys:
             continue
         if _normalize_split(h.split) in ("val", "test"):
@@ -105,6 +108,9 @@ def recall_similar(
         ht = _tokens(h.intent)
         if not ht:
             continue
+        if h.id in seen:
+            continue
+        seen.add(h.id)
         sim = max(((len(ht & nt) / len(ht | nt)) if (ht | nt) else 0.0) for nt in new_tok)
         scored.append((sim, h.id, h))
     scored.sort(key=lambda x: (-x[0], x[1]))
