@@ -269,6 +269,9 @@ class EnvAdapter(ABC):
             step_buffer_context=kwargs.get("step_buffer_context", ""),
             meta_skill_context=kwargs.get("meta_skill_context", ""),
             update_mode=getattr(self, "_cfg", {}).get("skill_update_mode", "patch"),
+            trajectory_char_budget=int(
+                getattr(self, "_cfg", {}).get("reflection_traj_char_budget", 0) or 0
+            ),
         )
 
     @abstractmethod

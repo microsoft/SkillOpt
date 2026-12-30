@@ -33,6 +33,7 @@ from skillopt.model.backend_config import (  # noqa: F401
     set_target_backend,
 )
 from skillopt.model.common import normalize_backend_name
+from skillopt.model.request_budget import target_request_slot
 
 
 def set_backend(name: str | None) -> str:
@@ -214,6 +215,27 @@ def chat_target(
     stage: str = "target",
     reasoning_effort: str | None = None,
     timeout: int | None = None,
+) -> tuple[str, dict]:
+    with target_request_slot():
+        return _chat_target(
+            system=system,
+            user=user,
+            max_completion_tokens=max_completion_tokens,
+            retries=retries,
+            stage=stage,
+            reasoning_effort=reasoning_effort,
+            timeout=timeout,
+        )
+
+
+def _chat_target(
+    system: str,
+    user: str,
+    max_completion_tokens: int,
+    retries: int,
+    stage: str,
+    reasoning_effort: str | None,
+    timeout: int | None,
 ) -> tuple[str, dict]:
     if get_target_backend() == "claude_chat":
         return _claude.chat_target(
