@@ -12,8 +12,6 @@ All notable changes to SkillOpt are documented here. This project adheres to
   `evaluation.gate_metric: named` and `evaluation.objective`. With a named
   objective, each new skill-aware annotation (an empty appendix marker or
   a notes flush) costs an extra selection rollout unless already cached.
-  Structured YAML now honors `optimizer.skill_aware_gate_appendix: false`
-  for every gate, so notes in that mode are applied after selection.
 - **Slow-update / meta-skill input budget and parse retries** (both off by
   default). `optimizer.longitudinal_traj_char_budget` caps the total characters of
   the trajectories in the longitudinal comparison: short trajectories stay whole and
@@ -175,6 +173,14 @@ All notable changes to SkillOpt are documented here. This project adheres to
   and evidence that accuracy and saved artifacts are unchanged.
 
 ### Fixed
+- `optimizer.skill_aware_gate_appendix` in a structured config, or passed with
+  `--cfg-options`, now takes effect. It was silently ignored, so those runs used
+  the default (`true`). With `false`, skill-aware notes are applied after the
+  gate, so gate decisions can differ from earlier runs of the same config. The
+  flat key already worked and is unchanged (#556).
+- A resumed SkillOpt-Sleep sweep keeps the next result when the last line of the
+  results file has no newline or was cut off. The two rows used to run together
+  and both were dropped (#617).
 - **LiveMathematicianBench answers that start with the word "A"**: an answer such as
   `A finite group ...` or `A contradiction, so the answer is B` was scored as choice A.
   A bare `A` or `I` is now read as a label only when the rest of the answer fits one,
@@ -192,6 +198,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   mention were read as an opening fence, so the text before the real block was
   returned instead. An unclosed Python block after a shell block is now used
   too, empty blocks are skipped, and `python3` is accepted as a Python label.
+  Reproducibility: scores can change only for replies with one of these
+  patterns, almost always upward. The one case that can go either way is a
+  `python3` block followed by a `python` block, where the first is now used.
 - Chat backends that use the Responses API now send multimodal user content
   as input parts. Text parts become `input_text` and image parts become
   `input_image`, instead of the Python repr of the parts list.
