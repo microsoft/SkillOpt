@@ -187,6 +187,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   the date of the UTC session timestamps, so east of UTC a session that ended
   after the last harvest could be skipped for good. Both are now compared as
   instants, as the other harvesters do.
+- SpreadsheetBench codegen no longer loses a script when the reply first
+  mentions a "```python``` block" in its text. The closing backticks of the
+  mention were read as an opening fence, so the text before the real block was
+  returned instead. An unclosed Python block after a shell block is now used
+  too, empty blocks are skipped, and `python3` is accepted as a Python label.
 - Chat backends that use the Responses API now send multimodal user content
   as input parts. Text parts become `input_text` and image parts become
   `input_image`, instead of the Python repr of the parts list.
