@@ -83,21 +83,16 @@ def compute_semantic_density(
 
     # A leading word is split the same way as the text. One that spans several
     # tokens ("\u5fc5\u987b", "DO NOT", "MUST-NOT") is matched as a token sequence;
-    # compared as one token it could never match.
-    leading_set: set[str] = set()
-    phrases: set[tuple[str, ...]] = set()
+    # compared as one token it could never match. Each word of the text counts
+    # at most once, so overlapping entries keep the density between 0 and 1.
+    covered: set[int] = set()
     for w in leading_words:
-        toks = tuple(re.findall(token_re, str(w).lower()))
-        if len(toks) == 1:
-            leading_set.add(toks[0])
-        elif toks:
-            phrases.add(toks)
-    leading_count = sum(1 for w in words if w in leading_set)
-    for toks in phrases:
+        toks = re.findall(token_re, w.lower())
         n = len(toks)
-        leading_count += sum(
-            1 for i in range(len(words) - n + 1) if tuple(words[i:i + n]) == toks
-        )
+        for i in range(len(words) - n + 1 if n else 0):
+            if words[i:i + n] == toks:
+                covered.update(range(i, i + n))
+    leading_count = len(covered)
     return leading_count / len(words)
 
 
