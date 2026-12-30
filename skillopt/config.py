@@ -167,6 +167,7 @@ _FLATTEN_MAP: dict[str, str] = {
     "optimizer.longitudinal_pair_policy": "longitudinal_pair_policy",
     "optimizer.use_meta_skill": "use_meta_skill",
     "optimizer.use_skill_aware_reflection": "use_skill_aware_reflection",
+    "optimizer.skill_aware_gate_appendix": "skill_aware_gate_appendix",
     "optimizer.skill_aware_appendix_source": "skill_aware_appendix_source",
     "optimizer.skill_aware_consolidate_threshold": "skill_aware_consolidate_threshold",
     "evaluation.use_gate": "use_gate",
@@ -266,7 +267,15 @@ def _drop_base_keys_overridden_by_layer(base: dict, override: dict) -> None:
                 if isinstance(previous, dict):
                     target = override if flat_key in override else override["evaluation"]
                     if isinstance(target[flat_key], dict):
-                        target[flat_key] = _deep_merge(previous, target[flat_key])
+                        merged = _deep_merge(previous, target[flat_key])
+                        inherited = previous.get("metrics")
+                        metrics = merged.get("metrics")
+                        if isinstance(inherited, dict) and isinstance(metrics, dict):
+                            # A child can explicitly drop an inherited metric with YAML null.
+                            for name in inherited:
+                                if metrics.get(name) is None:
+                                    metrics.pop(name, None)
+                        target[flat_key] = merged
             base.pop(flat_key, None)
             _remove_nested_key(base, dotted)
 

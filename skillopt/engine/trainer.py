@@ -1218,13 +1218,22 @@ class ReflACTTrainer:
                else "off (full trajectories)")
             + f"  parse_retries={longitudinal_parse_retries}"
         )
-        def measure_selection(skill: str, directory: str, *, refresh: bool = False) -> tuple[float, float]:
+
+        def measure_selection(
+            skill: str, directory: str, *, refresh: bool = False, step: bool = False,
+        ) -> tuple[float, float]:
             key = skill_hash(skill)
             if key in sel_cache and not refresh:
-                print(f"  [selection] cache hit {key}")
+                if step:
+                    print(f"    [6/6 EVALUATE] cache hit {key}: hard={sel_cache[key][0]:.4f}")
+                else:
+                    print(f"  [selection] cache hit {key}")
                 return sel_cache[key]
             env, n = _build_eval_env(split="valid_seen", env_num=cfg["sel_env_num"], seed=seed)
-            print(f"  [selection] evaluating {n} items")
+            if step:
+                print(f"    [6/6 EVALUATE] selection items={n}")
+            else:
+                print(f"  [selection] evaluating {n} items")
             rows = adapter.rollout(env, skill, directory)
             if objective is not None:
                 evaluation = score_skill_objective(rows, objective, skill_content=skill, cfg=cfg)
@@ -1284,6 +1293,12 @@ class ReflACTTrainer:
                 f"  [baseline result] selection hard={baseline_hard:.4f} "
                 f"soft={baseline_soft:.4f} "
                 f"gate[{gate_metric}]={_score_text(current_score)}"
+            )
+
+        if objective is not None and best_score is None:
+            print(
+                "  [WARNING] unscorable baseline: all candidates will be rejected. "
+                "Check missing metrics and restart in a new output directory."
             )
 
         if use_skill_aware:
@@ -1726,7 +1741,7 @@ class ReflACTTrainer:
                 # ⑥ EVALUATE ───────────────────────────────────────────────
                 t_phase = time.time()
                 cand_hard, cand_soft = measure_selection(
-                    candidate_skill, os.path.join(step_dir, "selection_eval"),
+                    candidate_skill, os.path.join(step_dir, "selection_eval"), step=True,
                 )
                 step_rec["selection_hard"] = cand_hard
                 step_rec["selection_soft"] = cand_soft
@@ -2103,9 +2118,9 @@ class ReflACTTrainer:
                         )
                         slow_result["selection_hard"] = slow_hard
                         slow_result["selection_soft"] = slow_soft
-                        slow_result["action"] = slow_gate.action
                         if not slow_gate_with_selection:
                             slow_result["current_score"] = slow_gate.current_score
+                        slow_result["action"] = slow_gate.action
                         current_skill = slow_gate.current_skill
                         current_score = slow_gate.current_score
                         if slow_gate.action != "reject":

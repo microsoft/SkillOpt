@@ -9,7 +9,7 @@ mutation).  This module is the pure decision function.
 
 Metric selection
 ----------------
-Three gate metrics are supported:
+Three metrics project hard and soft scores directly:
 
 * ``"hard"`` (default, backward-compatible):
   Compare candidate vs current/best using *hard* exact-match accuracy.
@@ -20,6 +20,9 @@ Three gate metrics are supported:
 * ``"mixed"``:
   Compare using a weighted average ``(1 - w) * hard + w * soft``.
   ``w`` is configurable via ``mixed_weight`` (default ``0.5``).
+
+The ``"named"`` metric needs per-attempt measurements. The trainer computes
+its score before calling ``compare_gate_scores``.
 """
 from __future__ import annotations
 
@@ -28,7 +31,8 @@ from typing import Literal
 
 
 GateAction = Literal["accept_new_best", "accept", "reject", "force_accept"]
-GateMetric = Literal["hard", "soft", "mixed"]
+ProjectedMetric = Literal["hard", "soft", "mixed"]
+GateMetric = Literal[ProjectedMetric, "named"]
 
 
 @dataclass(frozen=True)
@@ -88,7 +92,7 @@ def compute_semantic_density(
 def select_gate_score(
     hard: float,
     soft: float,
-    metric: GateMetric = "hard",
+    metric: ProjectedMetric = "hard",
     mixed_weight: float = 0.5,
     *,
     skill_content: str = "",
@@ -151,7 +155,7 @@ def evaluate_gate(
     global_step: int,
     *,
     cand_soft: float = 0.0,
-    metric: GateMetric = "hard",
+    metric: ProjectedMetric = "hard",
     mixed_weight: float = 0.5,
     use_semantic_density: bool = False,
     semantic_density_weight: float = 0.05,

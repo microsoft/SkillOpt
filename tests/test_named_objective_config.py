@@ -34,3 +34,15 @@ def test_builtin_example_loads():
     cfg = flatten_config(load_config(str(config)))
     assert cfg["env"] == "spreadsheetbench"
     assert list(configured_objective(cfg)["metrics"]) == ["hard", "soft", "n_turns"]
+
+
+def test_child_can_drop_an_inherited_metric(tmp_path):
+    (tmp_path / "base.yaml").write_text(
+        "gate_metric: named\nobjective:\n  metrics:\n"
+        "    hard: {min: 0, max: 1, weight: 1, direction: maximize}\n"
+        "    soft: {min: 0, max: 1, weight: 4, direction: maximize}\n"
+    )
+    child = tmp_path / "child.yaml"
+    child.write_text("_base_: base.yaml\nevaluation:\n  objective:\n    metrics:\n      soft: null\n")
+    spec = configured_objective(flatten_config(load_config(str(child))))
+    assert list(spec["metrics"]) == ["hard"]

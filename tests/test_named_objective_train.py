@@ -49,7 +49,8 @@ def trial(tmp_path, monkeypatch):
             return ["coding"]
 
         def reflect(self, results, skill_content, out_dir, **kwargs):
-            return [{"patch": {"edits": [{"op": "append", "content": "x"}]}, "source_type": "success"}]
+            return [{"patch": {"edits": [{"op": "append", "content": "x"}]}, "source_type": "success",
+                     "appendix_notes": ["budget note"]}]
 
         def rollout(self, env_manager, skill_content, out_dir, **kwargs):
             marker = next((s for s in ("budget note", "rule 2", "rule 1") if s in skill_content), "seed")
@@ -111,11 +112,12 @@ def test_cheaper_candidate_selected_at_equal_quality_and_resume(trial):
 
 @pytest.mark.parametrize("missing_from", ["seed", "rule 1"])
 @pytest.mark.parametrize("use_gate", [True, False])
-def test_unknown_price_retains_incumbent(trial, missing_from, use_gate):
+def test_unknown_price_retains_incumbent(trial, missing_from, use_gate, capsys):
     root, config, costs, _, run = trial
     config["evaluation"]["use_gate"] = use_gate
     costs[missing_from][0] = None
     run()
+    assert ("unscorable baseline" in capsys.readouterr().out) == (missing_from == "seed")
     assert (root / "best_skill.md").read_text() == "# Skill\n"
     rec, = _json(root / "history.json")
     assert rec["action"] == "reject"
@@ -167,3 +169,35 @@ def test_candidate_must_cover_same_validation_tasks_and_repeats(trial):
     with pytest.raises(ValueError, match=r"(?i)panel|task|repeat"):
         run()
     assert _json(root / "runtime_state.json")["last_completed_step"] == 0
+
+
+@pytest.mark.parametrize("gate_appendix", [True, False])
+def test_named_selection_measures_skill_aware_notes(trial, gate_appendix):
+    root, config, _, calls, run = trial
+    config["optimizer"].update(use_skill_aware_reflection=True, skill_aware_gate_appendix=gate_appendix)
+    run()
+    rec, = _json(root / "history.json")
+    assert rec["candidate_gate_score"] == pytest.approx(0.98 if gate_appendix else 0.92)
+    assert rec["current_score"] == pytest.approx(0.98)
+    assert "budget note" in (root / "skills/skill_v0001.md").read_text()
+    measured = [(marker, directory) for split, marker, directory in calls if split == "valid_seen"]
+    expected = [("seed", "selection_eval_baseline"), ("seed", "selection_eval_appendix")]
+    if gate_appendix:
+        expected.append(("budget note", "selection_eval"))
+    else:
+        expected.extend([("rule 1", "selection_eval"), ("budget note", "selection_eval_appendix")])
+    assert measured == expected
+
+
+def test_expensive_gated_notes_reject_the_whole_edit(trial):
+    root, config, costs, _, run = trial
+    config["optimizer"].update(use_skill_aware_reflection=True, skill_aware_gate_appendix=True)
+    costs["budget note"] = [0.9] * 3
+    run()
+    rec, = _json(root / "history.json")
+    assert rec["action"] == "reject"
+    assert rec["candidate_gate_score"] == pytest.approx(0.82)
+    assert rec["current_score"] == pytest.approx(0.9)
+    current = (root / "skills/skill_v0001.md").read_text()
+    assert "budget note" not in current
+    assert "rule 1" not in current

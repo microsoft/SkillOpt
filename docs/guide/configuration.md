@@ -201,15 +201,26 @@ such as SpreadsheetBench's `n_turns` also work. For custom names, a value in
 `metrics` takes precedence, including an explicit null. `hard` and `soft`
 are read from their usual top-level fields.
 
+A child YAML config inherits metric definitions. Override individual fields
+such as `weight`, or set an inherited metric to null (for example,
+`soft: null` under `evaluation.objective.metrics`) to remove it.
+Keep at least one metric.
+
 Report unknown prices as null or omit the field. A quoted zero is a measurement.
 With `missing: retain` (default), incomplete coverage on either side keeps the
 incumbent. With `missing: error`, incomplete measurements stop the run. Both
 modes reject malformed or non-finite values. Component reports include the
 number of observations, coverage, raw task-balanced means and normalized means.
 Partial means describe the observed data; an incomplete objective has a null
-aggregate. Resume requires the original objective; use a new output directory
-to compare different weights, replace the dataset in place, or change the external
-runner or its measurement settings. If the existing semantic density bonus is enabled,
+aggregate. An unscorable baseline with `missing: retain` prevents every
+candidate from being accepted.
+
+Resume checks the original objective and a subset of selection settings only
+for named objectives. It cannot detect changes to dataset contents or sampling
+settings such as the target model's `max_completion_tokens`. Use a new output
+directory when changing weights, datasets, runners or measurement settings.
+
+If the existing semantic density bonus is enabled,
 the report records the weighted score and text-based bonus separately. An
 incomplete objective remains unscorable even when a bonus is enabled.
 
