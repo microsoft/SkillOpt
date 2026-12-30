@@ -179,7 +179,11 @@ def _load_json_or_jsonl(path: str) -> list[dict]:
         nested = data.get("data")
         if isinstance(nested, list):
             return nested
-        return list(data.values())
+        # A mapping of records (e.g. id -> record) yields its records. Any other
+        # object is one record, so it must not be split into its field values.
+        if data and all(isinstance(v, dict) for v in data.values()):
+            return list(data.values())
+        return [data]
 
     items: list[dict] = []
     for line in content.splitlines():
@@ -427,7 +431,9 @@ class SplitDataLoader(BaseDataLoader):
     def get_split_items(self, split: str) -> list[dict]:
         """Resolve a split name (including legacy aliases) to its item list."""
         canonical = _SPLIT_ALIAS.get(split, split)
-        return list(self._splits.get(canonical, self.val_items))
+        if canonical not in self._splits:
+            raise ValueError(f"Unknown or unavailable split {split!r}. Expected one of: {', '.join(_SPLIT_ALIAS)}")
+        return list(self._splits[canonical])
 
     def get_train_size(self) -> int:
         return len(self.train_items)

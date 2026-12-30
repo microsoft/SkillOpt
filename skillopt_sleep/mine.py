@@ -27,6 +27,7 @@ from skillopt_sleep.backend import CursorBackendError
 from skillopt_sleep.types import SessionDigest, TaskRecord
 
 _LOGGER = logging.getLogger("skillopt_sleep")
+_MAX_SESSION_EXCERPTS = 8
 
 
 def _tid(project: str, intent: str) -> str:
@@ -267,13 +268,19 @@ def dedup_tasks(tasks: List[TaskRecord]) -> List[TaskRecord]:
     """Merge tasks sharing an id (same project+intent across sessions)."""
     by_id: dict = {}
     hints_by_id: dict = {}
+    excerpts_by_id: Dict[str, Dict[str, str]] = {}
     for t in tasks:
+        # Keep the first distinct sessions with context, but allow updates to
+        # retained entries. All source IDs remain available for provenance.
+        excerpts = excerpts_by_id.setdefault(t.id, {})
+        for session_id, excerpt in t.context_by_session.items():
+            if session_id in excerpts or len(excerpts) < _MAX_SESSION_EXCERPTS:
+                excerpts[session_id] = excerpt
         if t.skill_hint:
             hints_by_id.setdefault(t.id, set()).add(t.skill_hint)
         if t.id in by_id:
             ex = by_id[t.id]
             ex.source_sessions = list(dict.fromkeys(ex.source_sessions + t.source_sessions))
-            ex.context_by_session = ex.context_by_session | t.context_by_session
             # prefer a resolved outcome if either session resolved it
             order = {"success": 3, "fail": 2, "mixed": 1, "unknown": 0}
             if order.get(t.outcome, 0) > order.get(ex.outcome, 0):
@@ -281,6 +288,7 @@ def dedup_tasks(tasks: List[TaskRecord]) -> List[TaskRecord]:
         else:
             by_id[t.id] = t
     for task_id, task in by_id.items():
+        task.context_by_session = excerpts_by_id[task_id]
         hints = hints_by_id.get(task_id, set())
         task.skill_hint = next(iter(hints)) if len(hints) == 1 else ""
     return list(by_id.values())

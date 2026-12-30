@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import copy
 import os
+import warnings
 from typing import Any
 
 import yaml
@@ -166,10 +167,12 @@ _FLATTEN_MAP: dict[str, str] = {
     "optimizer.longitudinal_pair_policy": "longitudinal_pair_policy",
     "optimizer.use_meta_skill": "use_meta_skill",
     "optimizer.use_skill_aware_reflection": "use_skill_aware_reflection",
+    "optimizer.skill_aware_gate_appendix": "skill_aware_gate_appendix",
     "optimizer.skill_aware_appendix_source": "skill_aware_appendix_source",
     "optimizer.skill_aware_consolidate_threshold": "skill_aware_consolidate_threshold",
     "evaluation.use_gate": "use_gate",
     "evaluation.gate_metric": "gate_metric",
+    "evaluation.objective": "objective",
     "evaluation.gate_mixed_weight": "gate_mixed_weight",
     "evaluation.use_semantic_density": "use_semantic_density",
     "evaluation.semantic_density_weight": "semantic_density_weight",
@@ -257,6 +260,22 @@ def _drop_base_keys_overridden_by_layer(base: dict, override: dict) -> None:
             # it would delete the whole section instead of one key.
             continue
         if flat_key in override or _nested_key_present(override, dotted):
+            # Preserve nested metric definitions when an inherited objective
+            # overrides only a weight, including across flat/structured YAML.
+            if flat_key == "objective":
+                previous = (base.get("evaluation") or {}).get("objective", base.get("objective"))
+                if isinstance(previous, dict):
+                    target = override if flat_key in override else override["evaluation"]
+                    if isinstance(target[flat_key], dict):
+                        merged = _deep_merge(previous, target[flat_key])
+                        inherited = previous.get("metrics")
+                        metrics = merged.get("metrics")
+                        if isinstance(inherited, dict) and isinstance(metrics, dict):
+                            # A child can explicitly drop an inherited metric with YAML null.
+                            for name in inherited:
+                                if metrics.get(name) is None:
+                                    metrics.pop(name, None)
+                        target[flat_key] = merged
             base.pop(flat_key, None)
             _remove_nested_key(base, dotted)
 
@@ -381,7 +400,22 @@ def apply_overrides(cfg: dict, overrides: list[str]) -> None:
         key, val_str = item.split("=", 1)
         val = _cast_value(val_str)
 
-        if "." in key:
+        if key.startswith(("evaluation.objective.", "objective.")):
+            fields = key.removeprefix("evaluation.").split(".")
+            if not all(fields):
+                raise ValueError(f"Empty objective field in override: {key!r}")
+            if structured:
+                section_cfg = cfg.setdefault("evaluation", {})
+                if "objective" in cfg and "objective" not in section_cfg:
+                    section_cfg["objective"] = cfg.pop("objective")
+            else:
+                section_cfg = cfg
+            for field in fields[:-1]:
+                section_cfg = section_cfg.setdefault(field, {})
+                if not isinstance(section_cfg, dict):
+                    raise ValueError(f"Cannot override a field of a scalar: {key!r}")
+            section_cfg[fields[-1]] = val
+        elif "." in key:
             section, subkey = key.split(".", 1)
             if section == "model":
                 subkey = _CODEX_ALIAS_TO_CANONICAL.get(subkey, subkey)
@@ -435,4 +469,27 @@ def load_config(
     cfg = _load_yaml(path)
     if overrides:
         apply_overrides(cfg, overrides)
+    _warn_on_unused_keys(cfg)
     return cfg
+
+
+# Keys the config accepts but no code reads. Setting one has no effect, so the
+# loader says so rather than leaving the user to assume it applies.
+_UNUSED_CONFIG_KEYS = {
+    "optimizer.meta_learning_rate": "meta_edit_budget",
+}
+
+
+def _warn_on_unused_keys(cfg: dict) -> None:
+    for dotted, flat in _UNUSED_CONFIG_KEYS.items():
+        section, subkey = dotted.split(".", 1)
+        present = (
+            isinstance(cfg.get(section), dict) and subkey in cfg[section]
+        ) or flat in cfg
+        if present:
+            warnings.warn(
+                f"config key {dotted!r} is accepted but has no effect; "
+                "remove it or the setting will be ignored",
+                UserWarning,
+                stacklevel=3,
+            )

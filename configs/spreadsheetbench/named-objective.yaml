@@ -1,0 +1,10 @@
+_base_: default.yaml
+
+evaluation:
+  gate_metric: named
+  objective:
+    missing: retain
+    metrics:
+      hard: {direction: maximize, min: 0, max: 1, weight: 8, unit: fraction}
+      soft: {direction: maximize, min: 0, max: 1, weight: 1, unit: fraction}
+      n_turns: {direction: minimize, min: 1, max: 30, weight: 1, unit: turns}

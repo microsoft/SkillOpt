@@ -34,6 +34,7 @@ from typing import Any, Dict
 
 from skillopt_sleep.backend import CursorBackendError
 from skillopt_sleep.config import ConfigError, load_config
+from skillopt_sleep.console import force_utf8_stdout_stderr
 from skillopt_sleep.cycle import _one_line_display_text, _resolve_split_fractions, run_sleep_cycle
 from skillopt_sleep.harvest import format_harvest_note
 from skillopt_sleep.harvest_sources import harvest_for_config, normalize_transcript_source
@@ -244,9 +245,11 @@ def cmd_run(args, dry: bool = False) -> int:
         tasks, task_meta = load_tasks_file(args.tasks_file)
     cfg = _cfg_from_args(args, task_meta=task_meta)
     if getattr(args, "tasks_file", ""):
+        val_fraction, test_fraction = _resolve_split_fractions(cfg)
         tasks, task_meta = load_tasks_file(
             args.tasks_file,
-            holdout_fraction=cfg.get("holdout_fraction", 0.34),
+            holdout_fraction=val_fraction,
+            test_fraction=test_fraction,
             seed=cfg.get("seed", 42),
         )
         if cfg.get("backend", "mock") != "mock" and task_meta.get("reviewed") is not True:
@@ -517,9 +520,11 @@ def _run_handoff(cfg, args, *, seed_tasks, task_meta: Dict[str, Any], dry: bool)
     if tasks is None:
         snapshot = os.path.join(hdir, "tasks.json")
         if os.path.exists(snapshot):
+            val_fraction, test_fraction = _resolve_split_fractions(cfg)
             tasks, _meta = load_tasks_file(
                 snapshot,
-                holdout_fraction=cfg.get("holdout_fraction", 0.34),
+                holdout_fraction=val_fraction,
+                test_fraction=test_fraction,
                 seed=cfg.get("seed", 42),
             )
         else:
@@ -866,6 +871,7 @@ def cmd_unschedule(args) -> int:
 
 
 def main(argv=None) -> int:
+    force_utf8_stdout_stderr()
     parser = argparse.ArgumentParser(prog="skillopt_sleep", description="SkillOpt-Sleep nightly self-evolution")
     sub = parser.add_subparsers(dest="cmd", required=True)
 

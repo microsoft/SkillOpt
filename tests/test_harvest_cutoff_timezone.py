@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import time
 from datetime import datetime, timezone
 
@@ -16,6 +17,7 @@ import pytest
 
 from skillopt_sleep.harvest import harvest
 from skillopt_sleep.harvest_codex import harvest_codex
+from skillopt_sleep.harvest_copilot_cli import harvest_copilot_cli
 from skillopt_sleep.harvest_pi import harvest_pi
 from skillopt_sleep.state import _now_iso
 
@@ -86,5 +88,31 @@ def test_cutoff_compares_instants_not_strings(tmp_path, east_of_utc, harvester, 
     _write(str(tmp_path / "before.jsonl"), records(_utc(-660), _utc(-60)))
 
     digests = harvester(str(tmp_path), scope="all", since_iso=since)
+
+    assert [d.session_id for d in digests] == ["after"]
+
+
+# SQLite's datetime('now') and "%f" forms are UTC with no offset.
+@pytest.mark.parametrize("suffix", ["", ".125", ".125+00:00"])
+def test_copilot_cli_cutoff_compares_instants_not_dates(tmp_path, east_of_utc, suffix):
+    cutoff = _CUTOFF_EPOCH + 8 * 3600  # already the next day in local time
+    store = str(tmp_path / "session-store.db")
+    con = sqlite3.connect(store)
+    con.executescript(
+        "CREATE TABLE sessions (id, cwd, repository, branch, created_at, updated_at);"
+        "CREATE TABLE turns (session_id, turn_index, user_message, assistant_response);"
+        "CREATE TABLE session_files (session_id, file_path, tool_name);"
+    )
+    for name, offset in (("after", 60), ("before", -60)):
+        start, end = (
+            datetime.fromtimestamp(cutoff + seconds, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S") + suffix
+            for seconds in (offset - 600, offset)
+        )
+        con.execute("INSERT INTO sessions VALUES (?, '/repo', '', '', ?, ?)", (name, start, end))
+        con.execute("INSERT INTO turns VALUES (?, 0, 'Fix the parser bug', 'Fixed.')", (name,))
+    con.commit()
+    con.close()
+
+    digests = harvest_copilot_cli(store, scope="all", since_iso=_now_iso(cutoff))
 
     assert [d.session_id for d in digests] == ["after"]

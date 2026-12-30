@@ -47,6 +47,7 @@ from skillopt.model import (
     set_target_deployment,
 )
 from skillopt.model.common import default_model_for_backend, normalize_backend_name
+from skillopt.evaluation.objective import configured_objective, score_skill_objective
 from skillopt.utils import compute_score
 
 _OPENAI_DEFAULT_MODEL_SENTINELS = {"gpt-5.4", "gpt-5.5"}
@@ -530,6 +531,12 @@ def load_config(args: argparse.Namespace) -> dict:
             and not _has_model_override("model.optimizer", "optimizer_model")
         ):
             cfg["optimizer_model"] = default_model_for_backend("qwen_chat")
+    if cfg.get("optimizer_backend") == "minimax_chat":
+        if (
+            (not cfg.get("optimizer_model") or str(cfg.get("optimizer_model", "") or "").strip() in _OPENAI_DEFAULT_MODEL_SENTINELS)
+            and not _has_model_override("model.optimizer", "optimizer_model")
+        ):
+            cfg["optimizer_model"] = default_model_for_backend("minimax_chat")
     if cfg.get("optimizer_backend") == "openai_compatible":
         if (
             (not cfg.get("optimizer_model") or str(cfg.get("optimizer_model", "") or "").strip() in _OPENAI_DEFAULT_MODEL_SENTINELS)
@@ -604,6 +611,7 @@ def load_config(args: argparse.Namespace) -> dict:
 def main() -> None:
     args = parse_args()
     cfg = load_config(args)
+    objective = configured_objective(cfg)
 
     out_root = cfg["out_root"]
     os.makedirs(out_root, exist_ok=True)
@@ -700,7 +708,7 @@ def main() -> None:
     )
     minimax_model_cfg = cfg.get("minimax_model")
     if minimax_model_cfg and cfg.get("target_backend") == "minimax_chat":
-        set_target_deployment(str(minimax_model_cfg))
+        set_target_deployment(str(cfg.get("target_model") or minimax_model_cfg))
     configure_openai_compatible(
         base_url=cfg.get("openai_compatible_base_url") or None,
         api_key=cfg.get("openai_compatible_api_key") or None,
@@ -780,6 +788,10 @@ def main() -> None:
         "hard": hard,
         "soft": soft,
     }
+    if objective is not None:
+        summary["objective"] = objective
+        summary["objective_result"] = score_skill_objective(results, objective, skill_content=skill_content, cfg=cfg)
+        print(f"  Named objective: {summary['objective_result']['score']}")
     with open(os.path.join(out_root, "eval_summary.json"), "w") as f:
         json.dump(summary, f, indent=2, ensure_ascii=False)
 

@@ -26,6 +26,7 @@ REGION_BASE_URLS = {
     "global_en": "https://api.minimax.io/v1",
     "cn_zh": "https://api.minimaxi.com/v1",
 }
+_OFFICIAL_CHAT_URLS = frozenset(f"{base}/chat/completions" for base in REGION_BASE_URLS.values())
 DEFAULT_REGION = "global_en"
 
 
@@ -78,12 +79,15 @@ OPTIMIZER_DEPLOYMENT = os.environ.get(
 # keeps thinking on regardless, so sending "disabled" there is a lie we would
 # then have to reason about downstream. Send the honest value instead.
 _ALWAYS_THINKING_PREFIXES: tuple[str, ...] = ("MiniMax-M2",)
+_ADAPTIVE_EFFORT_MODELS = {"MiniMax-M3.1-Flash", "MiniMax-M4"}
+_FLASH_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
+REASONING_EFFORT: str | None = None
 
 
 def _thinking_is_forced(deployment: str) -> bool:
     """True when ``deployment`` cannot honor ``thinking: {"type": "disabled"}``."""
     name = str(deployment or "").strip()
-    return any(name.startswith(prefix) for prefix in _ALWAYS_THINKING_PREFIXES)
+    return name in _ADAPTIVE_EFFORT_MODELS or any(name.startswith(prefix) for prefix in _ALWAYS_THINKING_PREFIXES)
 
 
 def _resolve_thinking_type(deployment: str) -> str:
@@ -160,6 +164,7 @@ def _compat_message_from_payload(message: dict[str, Any], choice: dict[str, Any]
     return CompatAssistantMessage(
         content=content,
         tool_calls=tool_calls,
+        reasoning_content=message.get("reasoning_content"),
         metadata={
             "finish_reason": choice.get("finish_reason"),
             "choice0": _json_safe(choice),
@@ -204,15 +209,24 @@ def _chat_messages_impl(
     tool_choice: str | dict[str, Any] | None = None,
     return_message: bool = False,
     deployment: str | None = None,
+    reasoning_effort: str | None = None,
     timeout: float | None = None,
 ) -> tuple[Any, dict[str, int]]:
+    model = deployment or TARGET_DEPLOYMENT
     payload: dict[str, Any] = {
-        "model": deployment or TARGET_DEPLOYMENT,
+        "model": model,
         "messages": _json_safe(messages),
         "max_tokens": min(max_completion_tokens, MAX_TOKENS),
     }
-    payload["thinking"] = {"type": _resolve_thinking_type(deployment or TARGET_DEPLOYMENT)}
-    if TEMPERATURE is not None:
+    payload["thinking"] = {"type": _resolve_thinking_type(model)}
+    if model in _ADAPTIVE_EFFORT_MODELS:
+        effort = REASONING_EFFORT if reasoning_effort is None else reasoning_effort
+        if effort:
+            if effort not in _FLASH_EFFORTS:
+                raise ValueError(f"Unsupported {model} reasoning effort: {effort!r}")
+            payload["reasoning_effort"] = effort
+    # Hosted M4 fixes temperature at 1; private gateways retain their own sampling contract.
+    if TEMPERATURE is not None and not (model == "MiniMax-M4" and _chat_url() in _OFFICIAL_CHAT_URLS):
         payload["temperature"] = TEMPERATURE
     if tools:
         payload["tools"] = _json_safe(tools)
@@ -314,7 +328,6 @@ def chat_target(
     reasoning_effort: str | None = None,
     timeout: float | None = None,
 ) -> tuple[str, dict[str, int]]:
-    del reasoning_effort
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     return _chat_messages_impl(
         messages,
@@ -322,6 +335,7 @@ def chat_target(
         retries,
         stage,
         deployment=TARGET_DEPLOYMENT,
+        reasoning_effort=reasoning_effort,
         timeout=timeout,
     )
 
@@ -342,7 +356,6 @@ def chat_optimizer(
     (Azure) and produced "[skip] no usable patches" for any user running
     optimizer+target on `minimax_chat`.
     """
-    del reasoning_effort
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     return _chat_messages_impl(
         messages,
@@ -350,6 +363,7 @@ def chat_optimizer(
         retries,
         stage,
         deployment=OPTIMIZER_DEPLOYMENT,
+        reasoning_effort=reasoning_effort,
         timeout=timeout,
     )
 
@@ -366,7 +380,6 @@ def chat_target_messages(
     return_message: bool = False,
     timeout: float | None = None,
 ) -> tuple[Any, dict[str, int]]:
-    del reasoning_effort
     return _chat_messages_impl(
         messages,
         max_completion_tokens,
@@ -376,6 +389,7 @@ def chat_target_messages(
         tool_choice=tool_choice,
         return_message=return_message,
         deployment=TARGET_DEPLOYMENT,
+        reasoning_effort=reasoning_effort,
         timeout=timeout,
     )
 
@@ -392,7 +406,6 @@ def chat_optimizer_messages(
     return_message: bool = False,
     timeout: float | None = None,
 ) -> tuple[Any, dict[str, int]]:
-    del reasoning_effort
     return _chat_messages_impl(
         messages,
         max_completion_tokens,
@@ -402,6 +415,7 @@ def chat_optimizer_messages(
         tool_choice=tool_choice,
         return_message=return_message,
         deployment=OPTIMIZER_DEPLOYMENT,
+        reasoning_effort=reasoning_effort,
         timeout=timeout,
     )
 
@@ -415,7 +429,9 @@ def reset_token_tracker() -> None:
 
 
 def set_reasoning_effort(effort: str | None) -> None:
-    del effort
+    global REASONING_EFFORT
+    # Validate only when sending Flash: shared settings also reach other models.
+    REASONING_EFFORT = effort
 
 
 def set_target_deployment(deployment: str) -> None:

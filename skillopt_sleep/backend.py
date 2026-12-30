@@ -933,6 +933,7 @@ class ClaudeCliBackend(CliBackend):
                     with tempfile.TemporaryDirectory(prefix="skillopt_claude_help_") as cwd:
                         help_result = subprocess.run(
                             [self.claude_path, "--help"], capture_output=True, text=True,
+                            encoding="utf-8", errors="replace",
                             creationflags=_NO_WINDOW, timeout=min(self.timeout, 10), cwd=cwd,
                         )
                     self._safe_mode_supported = help_result.returncode == 0 and bool(
@@ -989,6 +990,7 @@ class ClaudeCliBackend(CliBackend):
         try:
             proc = subprocess.run(
                 cmd, capture_output=True, creationflags=_NO_WINDOW, text=True, timeout=self.timeout, cwd=clean_cwd,
+                encoding="utf-8", errors="replace",
                 # Stamped here, on the text handed to the CLI, so the session
                 # it writes is recognizable to the harvester whatever template
                 # rendered the prompt. Cache keys and cost accounting are
@@ -1087,6 +1089,7 @@ class ClaudeCliBackend(CliBackend):
             try:
                 proc = subprocess.run(
                     cmd, capture_output=True, creationflags=_NO_WINDOW, text=True, timeout=self.timeout, cwd=work,
+                    encoding="utf-8", errors="replace",
                     input=CLAUDE_REPLAY_SENTINEL + "\n\n" + prompt,
                 )
                 resp = (proc.stdout or "").strip()

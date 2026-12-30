@@ -271,7 +271,7 @@ def parse_args(args: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--test_env_num", type=int)
     p.add_argument("--eval_test", type=_BOOL)
     p.add_argument("--use_gate", type=_BOOL)
-    p.add_argument("--gate_metric", type=str.lower, choices=["hard", "soft", "mixed"])
+    p.add_argument("--gate_metric", type=str.lower, choices=["hard", "soft", "mixed", "named"])
     p.add_argument("--gate_mixed_weight", type=float)
     p.add_argument("--use_semantic_density", type=_BOOL)
     p.add_argument("--semantic_density_weight", type=float)
@@ -761,6 +761,12 @@ def load_config(args: argparse.Namespace) -> dict:
             and not _has_model_override("model.optimizer", "optimizer_model")
         ):
             flat["optimizer_model"] = default_model_for_backend("qwen_chat")
+    if flat.get("optimizer_backend") == "minimax_chat":
+        if (
+            (not flat.get("optimizer_model") or str(flat.get("optimizer_model", "") or "").strip() in _OPENAI_DEFAULT_MODEL_SENTINELS)
+            and not _has_model_override("model.optimizer", "optimizer_model")
+        ):
+            flat["optimizer_model"] = default_model_for_backend("minimax_chat")
     if flat.get("optimizer_backend") == "openai_compatible":
         if (
             (not flat.get("optimizer_model") or str(flat.get("optimizer_model", "") or "").strip() in _OPENAI_DEFAULT_MODEL_SENTINELS)
