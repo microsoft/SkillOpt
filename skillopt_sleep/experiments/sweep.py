@@ -78,7 +78,8 @@ def _cfg_key(c: Dict[str, Any]) -> str:
 def _load_done(out_path: str) -> set:
     done = set()
     if os.path.exists(out_path):
-        with open(out_path) as f:
+        # A write can stop mid-character. Let the JSON parser skip the incomplete row.
+        with open(out_path, errors="replace") as f:
             for line in f:
                 try:
                     row = json.loads(line)
@@ -91,8 +92,16 @@ def _load_done(out_path: str) -> set:
 
 def _append(out_path: str, row: Dict[str, Any]) -> None:
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    # A completed last record may lack its newline, or a write may have stopped mid-row.
+    # Keep both cases separate from the next result without rewriting previous bytes.
+    separator = ""
+    if os.path.isfile(out_path) and os.path.getsize(out_path):
+        with open(out_path, "rb") as f:
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":
+                separator = "\n"
     with open(out_path, "a") as f:
-        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        f.write(separator + json.dumps(row, ensure_ascii=False) + "\n")
 
 
 def run_one(cfg: Dict[str, Any], data_root: str, codex_path: str,
