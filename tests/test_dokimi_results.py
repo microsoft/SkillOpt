@@ -139,3 +139,53 @@ def test_named_rollout_measurements(sweep, tmp_path, coverage, commit, known, pr
                                  "n_skill_invocations": 0, "total_tokens": 220}
     assert [r["hard"] for r in rows] == [0, 1]
     assert not (tmp_path / "predictions").exists()
+
+
+def test_agent_timeout_and_partial_trace(sweep, tmp_path):
+    artifact, options = sweep
+    row = artifact["results"][0]
+    row["returncode"] = 124
+    row["metrics"]["solver_timeout"] = "killed after 1s, no result event"
+    trace = Path(row["output_dir"]) / "solver.jsonl"
+    trace.write_bytes(b'{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"}]}}\n{"x":"\xf0')
+    (tmp_path / "task").mkdir()
+    (tmp_path / "task/instruction.md").write_text("test")
+    (Path(artifact["results"][1]["output_dir"]) / "solver.jsonl").touch()
+    rows = result_rows(validate_cells(artifact, **options), reps=2, tasks_root=tmp_path, out_dir=tmp_path,
+                       items=[dict(id="task", phase="train", split="train", task_type="coding")])
+    assert rows[0]["hard"] == 0 and rows[0]["fail_reason"] == "solver_timeout"
+    assert "fail_reason" not in rows[1]
+    assert any("Read" in p.read_text() for p in tmp_path.rglob("conversation.json"))
+    row["metrics"]["solver_error"] = "invalid setup"
+    with pytest.raises(ValueError, match="solver_error"):
+        validate_cells(artifact, **options)
+
+
+def test_no_output_and_duplicate_trial(sweep):
+    artifact, options = sweep
+    a, b = artifact["results"]
+    b.update(passed=False, reward=0)
+    trace = Path(a["output_dir"]) / "solver.jsonl"
+    trace.write_text('{"type":"system"}\n')
+    with pytest.raises(ValueError, match="no agent output"):
+        validate_cells(artifact, **options)
+    trace.write_text('{"type":"assistant","message":{"content":[{"type":"text","text":"worked"}]}}')
+    assert len(validate_cells(artifact, **options)) == 2
+    a["output_dir"] = b["output_dir"] = str(trace.parent.parent / "shared")
+    with pytest.raises(ValueError, match="duplicate"):
+        validate_cells(artifact, **options)
+
+
+def test_pinned_live_sweep(tmp_path):
+    from skillopt.envs.dokimi.results import validate_schema
+
+    fixtures = Path(__file__).parent / "fixtures/dokimi"
+    artifact = json.loads((fixtures / "tasks.json").read_text())
+    validate_schema(artifact, fixtures / "task_runs.v1.json")
+    assert artifact["dokimi_commit"] == "3a040c9f14ed0acb5b764e49264f533696316f75"
+    cells = validate_cells(artifact, harness="docker-claude-skill:/run/skill", task_ids=["52532", "41-47"],
+                           reps=1, trials_dir=Path("/run/trials"), model="us.anthropic.claude-haiku-5-5")
+    rows = result_rows(cells, items=[dict(id=i, phase="eval", task_type="coding") for i in ("52532", "41-47")],
+                       reps=1, tasks_root=tmp_path, out_dir=tmp_path, dokimi_commit=artifact["dokimi_commit"])
+    assert [row["hard"] for row in rows] == [0, 1]
+    assert all(row["metrics"]["cost_usd"] > 0 for row in rows)

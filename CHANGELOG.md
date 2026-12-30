@@ -7,6 +7,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
+- **Optional Dokimi environment** for Docker-verified coding tasks with forced
+  or discovery skill loading, task-level rewards and measured rollout costs.
+  Install `skillopt[dokimi]` and use a separate Dokimi checkout.
 - **Slow-update / meta-skill input budget and parse retries** (both off by
   default). `optimizer.longitudinal_traj_char_budget` caps the total characters of
   the trajectories in the longitudinal comparison: short trajectories stay whole and

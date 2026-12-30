@@ -10,9 +10,10 @@ from pathlib import Path
 
 from skillopt.envs.task_output import task_output_segment
 
+PINNED_COMMIT = "3a040c9f14ed0acb5b764e49264f533696316f75"
 _TOOLS = {"Bash", "Edit", "Read", "Write", "Glob", "Grep", "Skill"}
 _FAILURE_FLAGS = (
-    "dry_run", "error", "solver_error", "timed_out", "solver_timeout",
+    "dry_run", "error", "solver_error", "timed_out",
     "verifier_timeout", "missing_step_verdict", "recompile_failed",
 )
 
@@ -55,6 +56,7 @@ def validate_cells(
         raise ValueError("Dokimi task_runs.v1 header differs from requested sweep")
     expected = {(task, repeat) for task in task_ids for repeat in range(1, reps + 1)}
     cells = {}
+    directories = set()
     root = trials_dir.resolve()
     for record in artifact["results"]:
         task = record["task"]
@@ -70,12 +72,17 @@ def validate_cells(
             raise ValueError(f"Unexpected Dokimi cell directory for {task}")
         repeat = cell_repeat(record)
         key = (task, repeat)
-        if key not in expected or key in cells:
+        if key not in expected or key in cells or path in directories:
             raise ValueError(f"Unexpected or duplicate Dokimi cell {key}")
+        directories.add(path)
         _validate_verdict(record, key)
         cells[key] = record
     if missing := expected - cells.keys():
         raise ValueError(f"Missing Dokimi cells {sorted(missing)}")
+    if cells and not any(r["passed"] for r in cells.values()) and not any(
+        _agent_evidence(Path(r["output_dir"]) / "solver.jsonl")[0] for r in cells.values()
+    ):
+        raise ValueError("All Dokimi cells failed with no agent output")
     return cells
 
 
@@ -87,7 +94,9 @@ def _validate_verdict(record: dict, key: tuple[str, int]) -> None:
     reason = metrics.get("terminal_reason")
     if reason is not None and reason not in ("completed", "success"):
         raise ValueError(f"Dokimi cell {key}: solver did not complete ({reason})")
-    if record.get("returncode") != 0:
+    # The pinned Docker harness also uses 124 for verifier timeouts.
+    timeout = bool(metrics.get("solver_timeout"))
+    if record.get("returncode") != (124 if timeout else 0) or (timeout and record["passed"]):
         raise ValueError(f"Dokimi cell {key}: harness exit {record.get('returncode')}")
     operations = record["operations"]
     if not operations or any(op["status"] != "ok" for op in operations):
@@ -97,24 +106,40 @@ def _validate_verdict(record: dict, key: tuple[str, int]) -> None:
         raise ValueError(f"Dokimi cell {key}: missing or inconsistent binary verifier reward")
 
 
-def _tool_sequence(trace: Path) -> list[str]:
+def _agent_evidence(trace: Path) -> tuple[bool, list[str]]:
+    if trace.is_symlink():
+        raise ValueError("Unexpected solver trace link")
+    if not trace.is_file():
+        return False, []
     tools = []
-    with trace.open(encoding="utf-8") as stream:
+    output = False
+    with trace.open("rb") as stream:
         for line in stream:
             if not line.strip():
                 continue
-            event = json.loads(line)
+            try:
+                event = json.loads(line)
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                if line.endswith(b"\n"):
+                    raise
+                break  # Interrupted write at the end of a solver stream.
             if event.get("type") != "assistant":
                 continue
             blocks = event.get("message", {}).get("content")
             if not isinstance(blocks, list):
                 continue
             for block in blocks:
-                if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") in _TOOLS:
-                    tools.append(block["name"])
-                    if len(tools) == 40:
-                        return tools
-    return tools
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "text" and block.get("text"):
+                    output = True
+                if block.get("type") == "tool_use" and block.get("name"):
+                    output = True
+                    if block["name"] in _TOOLS:
+                        tools.append(block["name"])
+                        if len(tools) == 40:
+                            return True, tools
+    return output, tools
 
 
 def _objective_metrics(record: dict, dokimi_commit: str | None) -> dict:
@@ -127,7 +152,7 @@ def _objective_metrics(record: dict, dokimi_commit: str | None) -> dict:
         # receipts and n_calls counts turns. One receipt covers the whole session.
         full_price = (
             "cost_coverage" not in metrics
-            and dokimi_commit == "3a040c9f14ed0acb5b764e49264f533696316f75"
+            and dokimi_commit == PINNED_COMMIT
             and metrics.get("mode") == "claude"
             and metrics.get("cost_known_calls") == 1
         )
@@ -153,6 +178,8 @@ def result_rows(
             row = {"id": row_id, "task_id": task, "repeat": repeat, "task_type": item["task_type"],
                    "hard": int(reward), "soft": float(reward),
                    "metrics": _objective_metrics(record, dokimi_commit)}
+            if record["metrics"].get("solver_timeout"):
+                row["fail_reason"] = "solver_timeout"
             if item["phase"] == "train":
                 if item["split"] != "train":
                     raise ValueError("Reflection requires a training split")
@@ -164,11 +191,14 @@ def result_rows(
                         or trace.is_symlink()):
                     raise ValueError(f"Unexpected train evidence path for {task}")
                 instruction = instruction_path.read_text(encoding="utf-8")
-                tools = _tool_sequence(trace)
+                if not trace.exists() and "fail_reason" not in row:
+                    raise ValueError(f"Missing solver trace for {task}")
+                _, tools = _agent_evidence(trace)
                 verdict = "passed" if reward else "failed"
+                outcome = "Solver timed out" if "fail_reason" in row else f"Verifier {verdict}"
                 conversation = [
                     {"role": "user", "content": instruction},
-                    {"role": "assistant", "content": f"Tools: {', '.join(tools) or '(none)'}. Verifier {verdict}."},
+                    {"role": "assistant", "content": f"Tools: {', '.join(tools) or '(none)'}. {outcome}."},
                 ]
                 segment = task_output_segment(row_id, map_unsafe=True)
                 destination = out_dir / "predictions" / segment

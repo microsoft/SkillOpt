@@ -140,3 +140,65 @@ Path(sys.argv[sys.argv.index('--out') + 1]).write_text(json.dumps({'results': []
 """)
     _, _, run = run_dokimi(**kwargs)
     assert json.loads((run / "manifest.json").read_text())["cwd"] == str(kwargs["tasks_root"])
+
+
+@pytest.mark.parametrize("forward", [True, False])
+def test_aws_child_environment(kwargs, monkeypatch, forward, caplog):
+    names = "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE".split()
+    for name in names + ["AWS_BEARER_TOKEN_BEDROCK"]:
+        monkeypatch.setenv(name, "test-placeholder")
+    monkeypatch.setenv("AWS_REGION", "us-west-2")
+    cli = kwargs["cli"]
+    cli.write_text(cli.read_text() + f"""
+assert os.environ["AWS_BEARER_TOKEN_BEDROCK"] == "test-placeholder"
+assert all((k in os.environ) == {forward} for k in {names})
+assert not list(Path(os.environ["CLAUDE_CONFIG_DIR"]).iterdir())
+""")
+    if forward:
+        kwargs["forward_aws_credentials"] = True
+    run_dokimi(**kwargs)
+    assert ("AWS credentials" in caplog.text) == forward
+    assert "test-placeholder" not in caplog.text
+
+
+def test_timeout_stops_child_group(kwargs):
+    kwargs["cli"].write_text("""
+import subprocess, sys, time
+subprocess.Popen([sys.executable, '-c', '''
+import signal, time
+from pathlib import Path
+def stop(*args):
+    Path("stopped").touch()
+    raise SystemExit
+signal.signal(signal.SIGTERM, stop)
+time.sleep(6)
+'''])
+time.sleep(6)
+""")
+    kwargs["timeout_sec"] = 1
+    with pytest.raises(RuntimeError, match="batch failed"):
+        run_dokimi(**kwargs)
+    assert (kwargs["cli"].parent / "stopped").exists()
+
+
+def test_cleanup_scoped_to_new_task_networks(monkeypatch):
+    from skillopt.envs.dokimi import supervisor
+
+    old = "dokimi-run-a-23-123456"
+    label = "dokimi-run-a-23-abcdef"
+    calls = []
+
+    def docker(*args):
+        calls.append(args)
+        return "abc123" if args[0] == "ps" else ""
+
+    monkeypatch.setattr(supervisor, "_docker", docker)
+    monkeypatch.setattr(supervisor, "_networks", lambda: {
+        old, label, "dokimi-run-a-24-abcdef", "dokimi-run-b-23-abcdef", "dokimi-run-a-23-unknown",
+    })
+    supervisor._cleanup(23, ["a"], {old})
+    assert calls == [
+        ("ps", "-aq", "--filter", f"label=dokimi.run={label}"),
+        ("rm", "-f", "abc123"),
+        ("network", "rm", f"dokimi-net-{label}"),
+    ]

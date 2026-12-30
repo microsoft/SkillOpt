@@ -35,7 +35,11 @@ class DokimiTaskAdapter(EnvAdapter):
                  dokimi_skill_bundle: str, split_dir: str, target_model: str,
                  dokimi_timeout_sec: int = 900, dokimi_reps: int = 1,
                  analyst_workers: int = 1, failure_only: bool = False,
-                 minibatch_size: int = 1, edit_budget: int = 2, dokimi_loading: str = "forced"):
+                 minibatch_size: int = 1, edit_budget: int = 2, dokimi_loading: str = "forced",
+                 dokimi_forward_aws_credentials: bool = False):
+        if not isinstance(dokimi_forward_aws_credentials, bool):
+            raise ValueError("dokimi_forward_aws_credentials must be a boolean")
+        self.forward_aws_credentials = dokimi_forward_aws_credentials
         self.python = Path(dokimi_python).expanduser().absolute()  # Keep the virtualenv symlink.
         self.cli = Path(dokimi_cli).expanduser().resolve()
         self.tasks_root = Path(dokimi_tasks_root).expanduser().resolve()
@@ -109,6 +113,7 @@ class DokimiTaskAdapter(EnvAdapter):
             python=self.python, cli=self.cli, tasks_root=self.tasks_root, skill_bundle=self.bundle,
             skill_content=skill_content, out_dir=Path(out_dir), task_ids=ids, model=self.model,
             reps=self.reps, timeout_sec=self.timeout, phase=phase, splits=splits, loading=self.loading,
+            forward_aws_credentials=self.forward_aws_credentials,
             optimizer_model=self._cfg.get("optimizer_model"),
         )
         cells = validate_cells(artifact, harness=harness, task_ids=ids, reps=self.reps,

@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -17,12 +18,17 @@ SOLUTION_SECONDS = 40
 
 def run_case(case, position):
     source = APP / "solution.py"
-    if not source.is_file():
+    try:
+        fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
         return False, "missing_solution"
-    with tempfile.TemporaryDirectory() as directory:
+    with os.fdopen(fd, "rb") as submission, tempfile.TemporaryDirectory() as directory:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return False, "invalid_solution"
         work = Path(directory)
         shutil.copyfile(TESTS / case / "input.xlsx", work / "input.xlsx")
-        shutil.copyfile(source, work / "solution.py")
+        with (work / "solution.py").open("wb") as dest:
+            shutil.copyfileobj(submission, dest)
         os.chmod(work / "input.xlsx", 0o644)
         os.chmod(work / "solution.py", 0o644)
         os.chown(work, 65534, 65534)

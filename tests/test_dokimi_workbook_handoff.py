@@ -46,3 +46,12 @@ def test_workbook_handoff(tmp_path, monkeypatch, solution, verdict):
 
     monkeypatch.setattr(subprocess, "run", as_test_user)
     assert run_case("case", "A1") == verdict
+
+
+def test_solution_symlink_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "evaluator", evaluator)
+    assets = Path(__file__).resolve().parents[1] / "configs/dokimi/spreadsheetbench"
+    run_case = runpy.run_path(str(assets / "verify.py"))["run_case"]
+    monkeypatch.setitem(run_case.__globals__, "APP", tmp_path)
+    (tmp_path / "solution.py").symlink_to(assets / "verify.py")
+    assert run_case("case", "A1") == (False, "missing_solution")
