@@ -620,6 +620,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   (`SessionDigest.feedback_by_turn`), and a task whose last negative turn is
   followed by approval is mined as `success`. Harvesters that do not record
   turn order keep the old rule (thanks @Vidwaansinghania).
+- Resuming a SearchQA, DocVQA, OfficeQA or LiveMathematicianBench rollout no
+  longer glues a new row onto a last `results.jsonl` line that has no newline.
+  Both rows on that line became unreadable, so the next resume ran those tasks
+  again. The unterminated line is now ended first. Files whose last line ends
+  in a newline are appended to exactly as before.
 
 ### Security
 - Prevent managed-identity credentials from being sent to non-Azure or

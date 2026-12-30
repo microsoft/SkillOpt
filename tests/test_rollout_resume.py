@@ -8,6 +8,7 @@ from skillopt.envs.docvqa import rollout as docvqa
 from skillopt.envs.livemathematicianbench import rollout as livemath
 from skillopt.envs.officeqa import rollout as officeqa
 from skillopt.envs.searchqa import rollout as searchqa
+from skillopt.envs.task_output import open_results_for_append
 from skillopt.utils import compute_score
 
 
@@ -45,3 +46,48 @@ def test_searchqa_resume_runs_pending_test_item_once(tmp_path, monkeypatch):
         assert compute_score(rows) == (0.0, 0.0)
         assert [row["id"] for row in rows] == ["test"]
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("runner", [docvqa, livemath, officeqa, searchqa])
+@pytest.mark.parametrize(
+    ("last_line", "first_calls"),
+    [
+        ('{"id": "saved", "hard": 1, "soft": 1.0}', ["new"]),
+        ('{"id": "saved", "hard": 1, "so', ["new", "saved"]),
+    ],
+    ids=["complete-row", "cut-off-row"],
+)
+def test_resume_starts_a_new_line_after_an_unterminated_row(
+    tmp_path, monkeypatch, runner, last_line, first_calls
+):
+    calls = []
+
+    def process_one(item, *args, **kwargs):
+        calls.append(item["id"])
+        return {"id": item["id"], "hard": 0, "soft": 0.5}
+
+    monkeypatch.setattr(runner, "process_one", process_one)
+    path = tmp_path / "results.jsonl"
+    path.write_text(last_line, encoding="utf-8")
+    items = [{"id": "saved"}, {"id": "new"}]
+
+    first = runner.run_batch(items, str(tmp_path), "")
+    assert sorted(calls) == first_calls
+    assert path.read_text(encoding="utf-8").splitlines()[0] == last_line
+
+    calls.clear()
+    again = runner.run_batch(items, str(tmp_path), "")
+    assert calls == []
+    assert sorted(again, key=lambda row: row["id"]) == sorted(first, key=lambda row: row["id"])
+
+
+@pytest.mark.parametrize("saved", [None, b"", b'{"id": "saved"}\n', b'{"id": "saved"}\r\n'])
+def test_open_results_for_append_adds_nothing_to_a_terminated_file(tmp_path, saved):
+    path = tmp_path / "results.jsonl"
+    if saved is not None:
+        path.write_bytes(saved)
+
+    with open_results_for_append(str(path), encoding="utf-8"):
+        pass
+
+    assert path.read_bytes() == (saved or b"")

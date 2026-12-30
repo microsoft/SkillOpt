@@ -15,7 +15,7 @@ from skillopt.envs.officeqa.tool_runtime import (
     resolve_docs_roots,
     run_tool,
 )
-from skillopt.envs.task_output import confined_task_output_dir, resume_batch
+from skillopt.envs.task_output import confined_task_output_dir, open_results_for_append, resume_batch
 from skillopt.model import chat_target_messages, get_target_backend, is_target_exec_backend
 from skillopt.model.codex_harness import prepare_workspace, render_skill_md, run_target_exec
 from skillopt.prompts import load_prompt
@@ -812,7 +812,7 @@ def run_batch(
         print(f"    [rollout] resuming: {completed}/{total} already done", flush=True)
 
     results = list(existing)
-    with open(results_path, "a", encoding="utf-8") as outf, ThreadPoolExecutor(max_workers=workers) as ex:
+    with open_results_for_append(results_path, encoding="utf-8") as outf, ThreadPoolExecutor(max_workers=workers) as ex:
         futs = {
             ex.submit(
                 process_one,
