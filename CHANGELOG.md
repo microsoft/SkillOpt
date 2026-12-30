@@ -175,6 +175,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   first (#608). An unmarked `A` or `I` followed by other text (`A $2$` when the choice is
   `2`) is no longer read as a label either, nor is a lowercase one (`a is prime`).
   Reproducibility: scores can only stay the same or go down relative to earlier runs.
+- **SkillOpt-Sleep Copilot CLI harvest no longer skips recent sessions.**
+  `--source copilot_cli` compared the date of the stored local-time cutoff with
+  the date of the UTC session timestamps, so east of UTC a session that ended
+  after the last harvest could be skipped for good. Both are now compared as
+  instants, as the other harvesters do.
 - Chat backends that use the Responses API now send multimodal user content
   as input parts. Text parts become `input_text` and image parts become
   `input_image`, instead of the Python repr of the parts list.
