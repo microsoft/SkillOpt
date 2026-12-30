@@ -26,6 +26,7 @@ REGION_BASE_URLS = {
     "global_en": "https://api.minimax.io/v1",
     "cn_zh": "https://api.minimaxi.com/v1",
 }
+_OFFICIAL_CHAT_URLS = frozenset(f"{base}/chat/completions" for base in REGION_BASE_URLS.values())
 DEFAULT_REGION = "global_en"
 
 
@@ -224,7 +225,8 @@ def _chat_messages_impl(
             if effort not in _FLASH_EFFORTS:
                 raise ValueError(f"Unsupported {model} reasoning effort: {effort!r}")
             payload["reasoning_effort"] = effort
-    if TEMPERATURE is not None:
+    # Hosted M4 fixes temperature at 1; private gateways retain their own sampling contract.
+    if TEMPERATURE is not None and not (model == "MiniMax-M4" and _chat_url() in _OFFICIAL_CHAT_URLS):
         payload["temperature"] = TEMPERATURE
     if tools:
         payload["tools"] = _json_safe(tools)

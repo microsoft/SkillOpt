@@ -39,6 +39,27 @@ python -m mkdocs serve   # Preview at http://localhost:8000
 4. For documentation changes, run `python -m mkdocs build --strict`
 5. Ensure CI passes
 
+## Review norms for behaviour changes
+
+**Off means unchanged.** With a new option off, keep these byte-identical to
+`main`: everything the model sees (prompts, tool schemas, request parameters,
+tool-call strings fed back to reflection); the rollout sequence, scores, gate
+decisions and selected skills; every file the run writes, including JSON key
+order. Add new keys only when the feature is on. The one exception is the
+effective-config snapshot (`config.json`, `summary.json["config"]`), which may
+carry a documented new key at its off default. Any other additive schema
+change needs maintainer approval, a test that old readers still work, and a
+CHANGELOG line. Log wording isn't covered, but keep the markers the WebUI
+parses (`1/6`…`6/6`, `slow update`, `baseline` + `evaluate`, `[STEP`,
+`[EPOCH`), and note user-visible log changes in the CHANGELOG.
+
+**Issue first for large or protocol changes.** Open an issue before a PR that
+changes evaluation, gating, selection, caching, concurrency or prompts, or
+adds more than about 400 lines under `skillopt/engine`, `skillopt/evaluation`
+or `skillopt/envs`. Performance claims need the exact commands, raw per-run
+numbers, and evidence that accuracy and saved artifacts are unchanged (or a
+stated, measured difference).
+
 ## Code Style
 - Follow existing patterns in the codebase
 - Use type hints for function signatures

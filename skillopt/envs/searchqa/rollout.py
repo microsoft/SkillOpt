@@ -17,7 +17,7 @@ from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from skillopt.envs.searchqa.evaluator import evaluate, gold_answer_list
-from skillopt.envs.task_output import confined_task_output_dir
+from skillopt.envs.task_output import confined_task_output_dir, resume_batch
 from skillopt.model import chat_target, is_target_exec_backend
 from skillopt.model.codex_harness import prepare_workspace, render_skill_md, run_target_exec
 from skillopt.prompts import load_prompt
@@ -386,19 +386,7 @@ def run_batch(
     os.makedirs(out_root, exist_ok=True)
 
     # Resume: load already-done
-    done_ids: set[str] = set()
-    existing: list[dict] = []
-    if os.path.exists(results_path):
-        with open(results_path) as f:
-            for line in f:
-                try:
-                    r = json.loads(line)
-                    done_ids.add(str(r["id"]))
-                    existing.append(r)
-                except Exception:
-                    pass
-
-    pending = [it for it in items if str(it["id"]) not in done_ids]
+    existing, pending = resume_batch(items, results_path)
     if not pending:
         _raise_on_systemic_failure(existing)
         return existing
