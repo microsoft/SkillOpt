@@ -30,7 +30,8 @@ def run_once() -> None:
     log("Invoking skillopt-sleep run via runner.py...")
     try:
         result = subprocess.run([sys.executable, RUNNER, "run"],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True,
+                                encoding="utf-8", errors="replace")
         if result.returncode == 0:
             log("Successfully completed run.")
         else:

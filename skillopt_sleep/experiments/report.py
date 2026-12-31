@@ -16,7 +16,8 @@ from typing import Any, Dict, List
 def _load(path: str) -> List[Dict[str, Any]]:
     rows = []
     if os.path.exists(path):
-        with open(path) as f:
+        # A resumed sweep may contain an interrupted write ending mid-character.
+        with open(path, errors="replace") as f:
             for line in f:
                 line = line.strip()
                 if line:

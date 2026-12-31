@@ -122,9 +122,12 @@ def _preview_workbook(path: str, max_rows: int = 5, max_cols: int = 20) -> str:
     return "\n".join(chunks)
 
 
-# ── Code extraction (same as official prompt.py) ────────────────────────────
+# ── Code extraction (based on official prompt.py) ───────────────────────────
 
-_PYTHON_FENCE_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
+# An inline mention such as "a ```python``` block" is matched first, without
+# groups, so that its closing backticks are not read as an opening fence. A block
+# with no closing fence, as in a reply cut off at the token limit, runs to the end.
+_FENCE_RE = re.compile(r"```[^\n`]+```|```([^\n`]*)\n(.*?)(?:```|\Z)", re.DOTALL)
 
 
 def extract_code(text: str) -> str:
@@ -133,9 +136,20 @@ def extract_code(text: str) -> str:
         return text.strip()
     # Prefer a block labelled as Python (or unlabelled). A shell example shown
     # before the script must not be run as Python.
-    for lang, body in _PYTHON_FENCE_RE.findall(text):
-        if lang.strip().lower() in {"python", "py", ""}:
-            return body.strip()
+    fallback: str | None = None
+    for match in _FENCE_RE.finditer(text):
+        lang, body = match.groups()
+        if body is None:
+            continue
+        body = body.strip()
+        if lang.strip().lower() in {"python", "python3", "py", ""}:
+            if body:
+                return body
+            fallback = ""
+        elif fallback is None:
+            fallback = body
+    if fallback is not None:
+        return fallback
     start = text.find("```")
     nl = text.find("\n", start)
     end = text.find("```", nl + 1)

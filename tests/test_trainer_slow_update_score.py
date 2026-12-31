@@ -169,6 +169,7 @@ def test_force_write_remeasures_injected_skill(tmp_path, monkeypatch, use_gate):
 
     slow2 = _read_json(out_root, "slow_update", "epoch_02", "slow_result.json")
     assert slow2["action"] == "force_accept"
+    assert list(slow2).index("current_score") < list(slow2).index("action")
     assert (slow2["selection_hard"], slow2["selection_soft"]) == (0.3, 0.9)
     assert slow2["current_score"] == 0.3
 
@@ -193,7 +194,7 @@ def test_force_write_remeasures_injected_skill(tmp_path, monkeypatch, use_gate):
     assert summary["baseline_selection_hard"] == 0.5
 
 
-def test_injected_skill_cache_holds_measured_hard_and_soft(tmp_path, monkeypatch):
+def test_injected_skill_cache_holds_measured_hard_and_soft(tmp_path, monkeypatch, capsys):
     # After the epoch-2 injection the step-3 candidate is byte-identical to
     # it, and the epoch-3 slow update writes the same guidance again.
     _stub_optimizer(
@@ -208,6 +209,9 @@ def test_injected_skill_cache_holds_measured_hard_and_soft(tmp_path, monkeypatch
         cfg, _make_adapter(out_root, calls),
     ).train()
     injected_score = select_gate_score(0.3, 0.9, "mixed", 0.5)
+    output = capsys.readouterr().out
+    assert "[6/6 EVALUATE] selection items=" in output
+    assert "[6/6 EVALUATE] cache hit " in output
 
     slow2 = _read_json(out_root, "slow_update", "epoch_02", "slow_result.json")
     assert slow2["current_score"] == pytest.approx(injected_score)
