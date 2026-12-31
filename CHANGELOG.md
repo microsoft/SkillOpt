@@ -558,7 +558,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   interrupted `selection_eval` rows were reused by task ID, so the score mixed
   two skills. When the new `candidate_skill.md` differs, the step's or slow
   update's saved selection results are now removed and the log says so; the same
-  candidate still reuses them. Reproducibility: runs resumed in the middle of a
+  candidate still reuses them. A named objective that scores un-gated appendix
+  notes separately had the same problem, so the annotated skill is now saved as
+  `annotated_skill.md` and compared too. Reproducibility: runs resumed in the middle of a
   selection evaluation can take other gate decisions. Uninterrupted runs are
   unchanged.
 - The LiveMathematicianBench loader normalizes choice labels with the

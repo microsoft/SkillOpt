@@ -404,28 +404,36 @@ def _load_skill(out_root: str, step: int) -> str:
         return f.read()
 
 
-def _save_candidate_skill(directory: str, candidate_skill: str) -> None:
-    """Write ``candidate_skill.md`` before the candidate's selection rollout.
+def _save_evaluated_skill(path: str, skill: str, rollout_dirs: list[str]) -> None:
+    """Write ``skill`` to ``path`` before its selection rollout in ``rollout_dirs``.
 
-    A resumed step asks the optimizer again, so its candidate can differ from
-    the one an interrupted run was evaluating in the same directory. Rollouts
-    resume by task id only, so rows saved for another candidate are removed
-    here; rows saved for this same candidate are kept.
+    A resumed step asks the optimizer again, so its skill can differ from the
+    one an interrupted run was evaluating in the same directory. Rollouts
+    resume by task id only, so rows saved for another skill are removed here;
+    rows saved for this same skill are kept.
     """
-    path = os.path.join(directory, "candidate_skill.md")
-    stale_dirs = glob.glob(os.path.join(glob.escape(directory), "selection_eval*"))
+    stale_dirs = [directory for directory in rollout_dirs if os.path.isdir(directory)]
     if stale_dirs:
         try:
-            with open(path) as f:
+            with open(path, encoding="utf-8", newline="") as f:
                 saved_skill = f.read()
         except (OSError, UnicodeDecodeError):
             saved_skill = None
-        if saved_skill != candidate_skill:
-            print("    [resume] candidate changed: discarding the interrupted selection results")
+        if saved_skill != skill:
+            print("    [resume] skill changed: discarding the interrupted selection results")
             for stale_dir in stale_dirs:
                 shutil.rmtree(stale_dir)
-    with open(path, "w") as f:
-        f.write(candidate_skill)
+    # newline="" keeps "\r\n", so the same skill compares equal on resume.
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(skill)
+
+
+def _save_candidate_skill(directory: str, candidate_skill: str) -> None:
+    """Write ``candidate_skill.md`` before the candidate's selection rollout."""
+    _save_evaluated_skill(
+        os.path.join(directory, "candidate_skill.md"), candidate_skill,
+        glob.glob(os.path.join(glob.escape(directory), "selection_eval*")),
+    )
 
 
 def _load_meta_skill_content(out_root: str, epoch: int) -> str:
@@ -1298,6 +1306,9 @@ class ReflACTTrainer:
             # incumbent score paired with the actual text used for the next rollout.
             if objective is None or proposed == current_skill:
                 return proposed, current_score
+            _save_evaluated_skill(
+                os.path.join(os.path.dirname(directory), "annotated_skill.md"), proposed, [directory],
+            )
             hard, soft = measure_selection(proposed, directory)
             score = selection_score(proposed, hard, soft)
             if current_score is None or score is None:

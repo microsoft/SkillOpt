@@ -23,8 +23,12 @@ class _Interrupted(BaseException):
     """Stands in for a killed process."""
 
 
-def _run(tmp_path, monkeypatch, candidate, *, interrupt_dir=None, slow=None, slow_gate=False):
-    """Run or resume training; return ``{rollout dir: ids answered in this run}``."""
+def _run(tmp_path, monkeypatch, candidate, *, interrupt_dir=None, slow=None, slow_gate=False, note=None):
+    """Run or resume training; return ``{rollout dir: ids answered in this run}``.
+
+    ``candidate=None`` proposes no edit. ``note`` adds an appendix note that is
+    not gated, so a named objective scores the annotated skill on its own.
+    """
     out_root = str(tmp_path / "run")
     answered = {}
 
@@ -50,8 +54,8 @@ def _run(tmp_path, monkeypatch, candidate, *, interrupt_dir=None, slow=None, slo
     adapter.get_dataloader.return_value = None
     adapter.build_train_env.return_value = [{"id": "t0"}]
     adapter.build_eval_env.return_value = _ITEMS
-    patch = {"edits": [{"op": "append", "content": candidate}]}
-    adapter.reflect.return_value = [{"patch": patch, "source_type": "failure"}]
+    patch = {"edits": [{"op": "append", "content": candidate}] if candidate else []}
+    adapter.reflect.return_value = [{"patch": patch, "source_type": "failure", "appendix_notes": [note] if note else []}]
     adapter.rollout.side_effect = rollout
     monkeypatch.setattr(trainer_mod, "merge_patches", lambda *a, **k: patch)
     monkeypatch.setattr(trainer_mod, "run_slow_update", lambda *a, **k: {"slow_update_content": slow})
@@ -66,6 +70,12 @@ def _run(tmp_path, monkeypatch, candidate, *, interrupt_dir=None, slow=None, slo
         "eval_test": False, "use_slow_update": bool(slow), "slow_update_samples": 1,
         "slow_update_gate_with_selection": slow_gate,
     }
+    if note:
+        hard = {"unit": "fraction", "direction": "maximize", "min": 0, "max": 1, "weight": 1.0}
+        cfg.update(
+            gate_metric="named", objective={"metrics": {"hard": hard}},
+            use_skill_aware_reflection=True, skill_aware_gate_appendix=False,
+        )
     try:
         trainer_mod.ReflACTTrainer(cfg, adapter).train()
     except _Interrupted:
@@ -112,3 +122,30 @@ def test_resumed_slow_update_does_not_score_another_candidates_rows(tmp_path, mo
     result = json.loads((tmp_path / "run/slow_update/epoch_02/slow_result.json").read_text(encoding="utf-8"))
     assert result["selection_hard"] == 0.0
     assert answered[eval_dir] == ["v0", "v1", "v2", "v3"]
+
+
+@pytest.mark.parametrize("candidate", ["neutral", None], ids=["after_gate", "no_patches"])
+def test_resumed_step_does_not_score_another_notes_rows(tmp_path, monkeypatch, candidate):
+    eval_dir = "steps/step_0001/selection_eval_appendix"
+    _run(tmp_path, monkeypatch, candidate, note="GOOD", interrupt_dir=eval_dir)
+    answered = _run(tmp_path, monkeypatch, candidate, note="BAD")
+
+    record = json.loads((tmp_path / "run/steps/step_0001/step_record.json").read_text(encoding="utf-8"))
+    assert record["current_score"] == 0.0
+    assert answered[eval_dir] == ["v0", "v1", "v2", "v3"]
+
+
+def test_resumed_step_keeps_rows_of_the_same_notes(tmp_path, monkeypatch):
+    eval_dir = "steps/step_0001/selection_eval_appendix"
+    _run(tmp_path, monkeypatch, "neutral", note="GOOD", interrupt_dir=eval_dir)
+    answered = _run(tmp_path, monkeypatch, "neutral", note="GOOD")
+
+    assert answered[eval_dir] == ["v3"]
+
+
+def test_resumed_step_keeps_rows_of_the_same_candidate_with_crlf(tmp_path, monkeypatch):
+    eval_dir = "steps/step_0001/selection_eval"
+    _run(tmp_path, monkeypatch, "GOOD\r\nline", interrupt_dir=eval_dir)
+    answered = _run(tmp_path, monkeypatch, "GOOD\r\nline")
+
+    assert answered[eval_dir] == ["v3"]
