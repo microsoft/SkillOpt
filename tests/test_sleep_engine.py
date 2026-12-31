@@ -715,6 +715,44 @@ class TestHarvest(unittest.TestCase):
         self.assertEqual([digest.session_id for digest in mixed_digests], ["mixed-nested"])
         self.assertEqual(mixed_digests[0].project, mixed_nested)
 
+    def test_harvest_cursor_does_not_cross_workspaces_on_slug_collision(self):
+        from skillopt_sleep.harvest_cursor import cursor_project_slug, harvest_cursor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            projects_dir = os.path.join(tmp, ".cursor", "projects")
+            hyphen_workspace = os.path.join(tmp, "work", "a-b")
+            nested_workspace = os.path.join(tmp, "work", "a", "b")
+            os.makedirs(hyphen_workspace, exist_ok=True)
+            os.makedirs(nested_workspace, exist_ok=True)
+
+            shared_slug = cursor_project_slug(hyphen_workspace)
+            self.assertEqual(shared_slug, cursor_project_slug(nested_workspace))
+
+            project_dir = os.path.join(projects_dir, shared_slug)
+            transcript = os.path.join(project_dir, "agent-transcripts", "hyphen-sess", "hyphen-sess.jsonl")
+            os.makedirs(os.path.dirname(transcript), exist_ok=True)
+            self._write_jsonl(transcript, [
+                {"role": "user", "message": {"content": "Fix hyphenated repo issue"}},
+                {"role": "assistant", "message": {"content": "Done."}},
+            ])
+            with open(os.path.join(project_dir, ".workspace-trusted"), "w", encoding="utf-8") as f:
+                json.dump({"workspacePath": hyphen_workspace}, f)
+
+            # Harvesting the colliding path /work/a/b (or a subdir under it) must NOT pull
+            # transcripts whose .workspace-trusted explicitly names /work/a-b.
+            colliding = harvest_cursor(projects_dir, scope="invoked", invoked_project=nested_workspace)
+            colliding_sub = harvest_cursor(
+                projects_dir,
+                scope="invoked",
+                invoked_project=os.path.join(nested_workspace, "sub"),
+            )
+            matching = harvest_cursor(projects_dir, scope="invoked", invoked_project=hyphen_workspace)
+
+        self.assertEqual(colliding, [])
+        self.assertEqual(colliding_sub, [])
+        self.assertEqual([d.session_id for d in matching], ["hyphen-sess"])
+        self.assertEqual(matching[0].project, hyphen_workspace)
+
     def test_harvest_cursor_uses_numeric_mtime_for_aware_and_local_cutoffs(self):
         from datetime import datetime, timedelta, timezone
 
