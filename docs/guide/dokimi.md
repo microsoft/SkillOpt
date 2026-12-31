@@ -104,13 +104,24 @@ The verifier runs separately from the solver process. Keep raw logs private.
 
 ### Interruption and cleanup
 
+Size `env.dokimi_timeout_sec` for the largest sequential batch. Multiply the
+task count by `env.dokimi_reps` and the sum of the solver and verifier time
+limits, then allow extra time for Docker setup, builds and cleanup. Four tasks
+at one repeat with 300 s for the solver and 240 s for verification need
+2,160 s plus overhead. The example allows 2,700 s. Reaching the batch
+deadline aborts the rollout.
+
 A separate supervisor watches a pipe from SkillOpt. On a batch deadline,
-Ctrl-C or loss of the parent, it sends SIGTERM to the CLI process group,
+Ctrl-C, SIGTERM or SIGHUP to the supervisor, or loss of the parent, it sends
+SIGTERM to the CLI process group,
 allows up to 15 seconds for CLI shutdown and kills survivors. Dokimi stops
-tracked subprocesses on SIGTERM. Docker resources can survive that signal.
+tracked subprocesses on SIGTERM. The supervisor also stops leftover CLI
+helpers after a successful run. Docker resources can survive that signal.
 For the pinned checkout, the supervisor records existing labelled networks
-before launch and on abnormal exit removes containers and networks matching
-a new `dokimi.run` label for this CLI PID and task. Use a local daemon with a
+before launch. On cancellation (even if the CLI exits zero) or failure,
+it attempts cleanup for each matching label independently. It removes
+containers and networks matching a new `dokimi.run` label for this CLI PID
+and task. Use a local daemon with a
 shared host PID namespace. If the daemon is unavailable or the supervisor
 itself dies, check the remaining labels manually. A later run will not
 remove resources that predate it.

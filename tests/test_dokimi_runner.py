@@ -216,3 +216,85 @@ def test_manifest_counts_agent_deadlines(kwargs, monkeypatch):
     cli.write_text(cli.read_text().replace("'image': image", "'image': image, 'solver_timeout': 'killed after 2s, no result event'"))
     _, _, run = run_dokimi(**kwargs)
     assert json.loads((run / "manifest.json").read_text())["solver_timeouts"] == 1
+
+
+def test_cleanup_continues_after_failed_network(monkeypatch, capsys):
+    from skillopt.envs.dokimi import supervisor
+
+    labels = {"dokimi-run-a-23-123456", "dokimi-run-b-23-abcdef"}
+    removed = []
+
+    def docker(*args):
+        if args[0] == "ps":
+            return "abc123"
+        if args[0] == "network":
+            removed.append(args[-1])
+            if len(removed) == 1:
+                raise subprocess.CalledProcessError(1, args)
+        return ""
+
+    monkeypatch.setattr(supervisor, "_docker", docker)
+    monkeypatch.setattr(supervisor, "_networks", lambda: labels)
+    supervisor._cleanup(23, ["a", "b"], set())
+    assert set(removed) == {"dokimi-net-" + label for label in labels}
+    assert removed[0] in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("stop", ["SIGTERM", "SIGHUP", "eof", "success"])
+def test_supervisor_handles_interruption_and_success(tmp_path, stop):
+    import os
+    import signal
+    import time
+
+    from skillopt.envs.dokimi import supervisor
+
+    # A zero-exit CLI leaves a helper behind even on normal completion.
+    cli = tmp_path / "cli.py"
+    cli.write_text("""
+import os, signal, subprocess, sys, tempfile, time
+from pathlib import Path
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+Path('scratch').write_text(tempfile.gettempdir())
+Path('label').write_text(f'dokimi-run-a-{os.getpid()}-123abc')
+subprocess.Popen([sys.executable, '-c', '''
+import signal, time
+from pathlib import Path
+def stop(*args):
+    Path("helper-stopped").touch()
+    raise SystemExit
+signal.signal(signal.SIGTERM, stop)
+Path("ready").touch()
+time.sleep(8)
+'''])
+while not Path('ready').exists():
+    time.sleep(0.01)
+if sys.argv[1] != 'success':
+    time.sleep(8)
+""")
+    docker = tmp_path / "docker"
+    docker.write_text("""#!/bin/sh
+case "$1 $2" in
+  'network ls') if test -f label; then cat label; fi ;;
+  'ps -aq') echo abc123 ;;
+  'rm -f') touch removed ;;
+  'network rm') touch cleaned ;;
+esac
+""")
+    docker.chmod(0o755)
+    env = dict(os.environ, PATH=str(tmp_path) + os.pathsep + os.environ["PATH"])
+    with subprocess.Popen([sys.executable, supervisor.__file__, "a", sys.executable, cli, stop],
+                          cwd=tmp_path, env=env, stdin=subprocess.PIPE) as proc:
+        for _ in range(300):
+            if (tmp_path / "ready").exists():
+                break
+            time.sleep(0.01)
+        assert (tmp_path / "ready").exists()
+        if stop == "eof":
+            proc.stdin.close()
+        elif stop != "success":
+            proc.send_signal(getattr(signal, stop))
+        assert (proc.wait(timeout=5) == 0) == (stop == "success")
+    assert not Path((tmp_path / "scratch").read_text()).exists()
+    assert (tmp_path / "helper-stopped").exists()
+    for marker in ("removed", "cleaned"):
+        assert (tmp_path / marker).exists() == (stop != "success")

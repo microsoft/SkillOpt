@@ -7,7 +7,7 @@ from pathlib import Path
 from skillopt.datasets.base import SPLIT_NAMES, SplitDataLoader
 from skillopt.envs.base import EnvAdapter
 
-from .results import result_rows, validate_cells
+from .results import require_schema_validator, result_rows, validate_cells
 from .runner import LOADING_HARNESSES, run_dokimi
 
 
@@ -59,6 +59,7 @@ class DokimiTaskAdapter(EnvAdapter):
         self.edit_budget = edit_budget
 
     def setup(self, cfg):
+        require_schema_validator()
         super().setup(cfg)
         self.loader.setup(cfg)
         ids = [item["id"] for split in SPLIT_NAMES for item in self.loader.get_split_items(split)]

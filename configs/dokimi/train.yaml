@@ -32,6 +32,6 @@ env:
   dokimi_skill_bundle: export/seed/
   dokimi_python: ../dokimi/.venv/bin/python
   dokimi_cli: ../dokimi/dokimi/cli.py
-  dokimi_timeout_sec: 900
+  dokimi_timeout_sec: 2700
   dokimi_reps: 1
   dokimi_loading: forced

@@ -54,7 +54,7 @@ def test_registration_and_config(tmp_path):
         assert adapter.cli == tmp_path / "Dokimi/cli.py"
         assert adapter.loading == "forced"
         assert adapter.reps == 1
-        assert adapter.timeout == 900
+        assert adapter.timeout == 2700
         assert cfg["optimizer_model"] == "us.openai.gpt-6.2-astra"
 
 
@@ -135,3 +135,11 @@ def test_invalid_split_or_training_scope(tmp_path, bad):
     with pytest.raises(ValueError):
         adapter.setup(cfg)
         adapter.get_dataloader()
+
+
+def test_missing_jsonschema_fails_during_setup(tmp_path, monkeypatch):
+    cfg = flatten_config(load_config(str(CONFIG), workspace(tmp_path, (["a"], ["b"], []))))
+    monkeypatch.setitem(sys.modules, "jsonschema", None)
+    adapter = eval_only.get_adapter(cfg)
+    with pytest.raises(RuntimeError, match=r"skillopt\[dokimi\]"):
+        adapter.setup(cfg)

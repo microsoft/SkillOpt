@@ -33,13 +33,19 @@ def cell_repeat(record: dict) -> int:
     return repeat
 
 
-def validate_schema(artifact: dict, schema_path: Path) -> None:
-    # Use the schema shipped alongside the CLI that produced the primary JSON.
+def require_schema_validator():
+    """Defer the optional dependency until setup, before spending a rollout."""
     try:
         from jsonschema import Draft202012Validator
     except ImportError as exc:
         raise RuntimeError("Install skillopt[dokimi] to validate task_runs.v1") from exc
-    validator = Draft202012Validator(json.loads(schema_path.read_text(encoding="utf-8")))
+    return Draft202012Validator
+
+
+def validate_schema(artifact: dict, schema_path: Path) -> None:
+    # Use the schema shipped alongside the CLI that produced the primary JSON.
+    validator_cls = require_schema_validator()
+    validator = validator_cls(json.loads(schema_path.read_text(encoding="utf-8")))
     error = next(validator.iter_errors(artifact), None)
     if error is not None:
         # Schema errors can contain the raw instance (including commands and log tails).

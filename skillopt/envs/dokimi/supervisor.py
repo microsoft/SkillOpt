@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 
 def _stop_group(process: subprocess.Popen) -> None:
@@ -18,6 +19,9 @@ def _stop_group(process: subprocess.Popen) -> None:
     try:
         os.killpg(process.pid, signal.SIGTERM)
         process.wait(timeout=15)
+        # Give helpers a chance to handle TERM even if the leader already exited.
+        os.killpg(process.pid, 0)
+        time.sleep(0.2)
     except (ProcessLookupError, subprocess.TimeoutExpired):
         pass
     try:
@@ -44,30 +48,47 @@ def _cleanup(pid: int, tasks: list[str], existing: set[str]) -> None:
         match = re.fullmatch(r"dokimi-run-(.+)-([0-9]+)-[a-f0-9]{6}", label)
         if not match or match[1] not in tasks or int(match[2]) != pid:
             continue
-        ids = _docker("ps", "-aq", "--filter", f"label=dokimi.run={label}").split()
-        if ids:
-            _docker("rm", "-f", *ids)
-        _docker("network", "rm", f"dokimi-net-{label}")
+        try:
+            ids = _docker("ps", "-aq", "--filter", f"label=dokimi.run={label}").split()
+            if ids:
+                _docker("rm", "-f", *ids)
+            _docker("network", "rm", f"dokimi-net-{label}")
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"Could not remove Docker resources labelled {label}: {exc}", file=sys.stderr)
 
 
 def main(argv: list[str]) -> int:
     tasks = argv[0].split(",") if argv[0] else []
     existing = _networks() if tasks else set()
+    interrupted = 0
+
+    def request_stop(signum, frame):
+        # Defer until Popen has returned so a signal cannot orphan a new CLI.
+        nonlocal interrupted
+        interrupted = 128 + signum
+
+    signals = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+    for sig in signals:
+        signal.signal(sig, request_stop)
+
     # SIGTERM can bypass the CLI's own cleanup of Docker --env-file secrets.
     with tempfile.TemporaryDirectory(prefix="skillopt-dokimi-") as scratch, subprocess.Popen(
         argv[1:], stdin=subprocess.DEVNULL, start_new_session=True, env={**os.environ, "TMPDIR": scratch},
     ) as cli:
         try:
-            while cli.poll() is None:
+            while not interrupted and cli.poll() is None:
                 # Only the SkillOpt parent holds the write end. EOF covers a
                 # timeout, Ctrl-C, SIGTERM and even SIGKILL of that parent.
                 if select.select([sys.stdin], [], [], 0.2)[0]:
                     return 1
-            return cli.returncode
+            return interrupted or cli.returncode
         finally:
-            if cli.returncode != 0:
-                _stop_group(cli)
-            if tasks and cli.returncode:
+            for sig in signals:
+                signal.signal(sig, signal.SIG_IGN)
+            # Remember cancellation before wait() records a clean exit on TERM.
+            abnormal = interrupted or cli.returncode != 0
+            _stop_group(cli)
+            if tasks and abnormal:
                 _cleanup(cli.pid, tasks, existing)
 
 
