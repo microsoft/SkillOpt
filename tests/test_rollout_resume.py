@@ -91,3 +91,37 @@ def test_open_results_for_append_adds_nothing_to_a_terminated_file(tmp_path, sav
         pass
 
     assert path.read_bytes() == (saved or b"")
+
+
+def test_docvqa_resume_with_truncated_utf8_tail(tmp_path):
+    saved = {"id": "done", "answer": "東京"}
+    data = (json.dumps(saved, ensure_ascii=False) + '\n{"id":"retry","answer":"北').encode()[:-1]
+    path = tmp_path / "results.jsonl"
+    path.write_bytes(data)
+
+    pending = {"id": "retry"}
+    existing, remaining = docvqa.resume_batch([{"id": "done"}, pending], str(path), encoding="utf-8")
+
+    assert existing == [saved]
+    assert remaining == [pending]
+    assert path.read_bytes() == data
+
+
+def test_docvqa_retries_only_the_undecodable_row(tmp_path, monkeypatch):
+    path = tmp_path / "results.jsonl"
+    path.write_bytes(
+        b'{"id":"a","hard":1}\n'
+        b'{"id":"b","answer":"bad\xff","hard":0}\n'
+        b'{"id":"c","hard":0}\n'
+    )
+    calls = []
+
+    def answer(item, *args, **kwargs):
+        calls.append(item["id"])
+        return {"id": item["id"], "hard": 1}
+
+    monkeypatch.setattr(docvqa, "process_one", answer)
+    for _ in range(2):
+        rows = docvqa.run_batch([{"id": key} for key in "abc"], str(tmp_path), "")
+        assert sorted((row["id"], row["hard"]) for row in rows) == [("a", 1), ("b", 1), ("c", 0)]
+    assert calls == ["b"]

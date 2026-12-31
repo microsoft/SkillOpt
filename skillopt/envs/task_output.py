@@ -65,8 +65,12 @@ def resume_batch(
     requested = {str(item["id"]) for item in items}
     existing: list[dict] = []
     done_ids: set[str] = set()
-    with open(results_path, encoding=encoding) as f:
+    # A truncated character can otherwise abort decoding of the whole buffer.
+    # Reject only the damaged line, without replacing bytes in a saved answer.
+    with open(results_path, encoding=encoding, errors="surrogateescape") as f:
         for line in f:
+            if re.search(r"[\udc80-\udcff]", line):
+                continue
             try:
                 row = json.loads(line)
                 task_id = str(row["id"])

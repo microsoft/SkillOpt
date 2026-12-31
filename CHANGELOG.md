@@ -738,6 +738,8 @@ All notable changes to SkillOpt are documented here. This project adheres to
   Both rows on that line became unreadable, so the next resume ran those tasks
   again. The unterminated line is now ended first. Files whose last line ends
   in a newline are appended to exactly as before.
+- Rollout resume skips undecodable result lines, including a final row cut
+  off inside a UTF-8 character. Completed rows remain available for reuse.
 
 ### Security
 - Prevent managed-identity credentials from being sent to non-Azure or
