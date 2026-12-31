@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import timedelta
 from urllib.parse import urlsplit
 
 import httpx
@@ -32,9 +31,10 @@ async def _search(queries: list[str], objective: str, session_id: str, timeout: 
         follow_redirects=False,
     ) as client:
         async with streamable_http_client(MCP_URL, http_client=client) as (read, write, _):
+            # The outer wait_for covers the whole exchange. A competing MCP
+            # read deadline can raise McpError instead of TimeoutError.
             async with ClientSession(
                 read, write,
-                read_timeout_seconds=timedelta(seconds=timeout),
                 client_info=Implementation(name="SkillOpt", version=__version__),
             ) as session:
                 await session.initialize()
