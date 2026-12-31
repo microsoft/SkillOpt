@@ -76,8 +76,8 @@ def _choice_texts_by_label(choices: list[dict], source_path: str, row_idx: int) 
     by_label: dict[str, str] = {}
     for choice in choices:
         label = normalize_label(choice["label"])
-        if label in by_label and by_label[label] != choice["text"]:
-            raise ValueError(f"{source_path}, row {row_idx + 1}: conflicting texts for choice label {label!r}")
+        if label in by_label:
+            raise ValueError(f"{source_path}, row {row_idx + 1}: repeated choice label {label!r}")
         by_label[label] = choice["text"]
     return by_label
 

@@ -173,6 +173,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   and evidence that accuracy and saved artifacts are unchanged.
 
 ### Fixed
+- LiveMath now rejects repeated choice labels even when the texts match.
+  Equivalent labels such as `A` and `(A)` can otherwise create two correct
+  options after shuffling and prevent an exact answer from scoring.
 - `optimizer.skill_aware_gate_appendix` in a structured config, or passed with
   `--cfg-options`, now takes effect. It was silently ignored, so those runs used
   the default (`true`). With `false`, skill-aware notes are applied after the

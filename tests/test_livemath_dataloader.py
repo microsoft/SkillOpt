@@ -137,9 +137,13 @@ def test_normalize_item_matches_wrapped_labels_without_duplicating(wrapped_label
 
 
 @pytest.mark.parametrize("source", ["raw", "split"])
-def test_conflicting_wrapped_labels_are_rejected_before_shuffling(tmp_path, source):
+@pytest.mark.parametrize(
+    ("label", "text"),
+    [("(C)", "a different answer"), ("C", "choice 2C"), ("[C]", "choice 2C")],
+)
+def test_repeated_labels_are_rejected_before_shuffling(tmp_path, source, label, text):
     item = _item(2)
-    item["choices"].append({"label": "(C)", "text": "a different answer"})
+    item["choices"].append({"label": label, "text": text})
     path = tmp_path / "items.json"
     path.write_text(json.dumps([_item(1), item]), encoding="utf-8")
 
@@ -152,9 +156,9 @@ def test_conflicting_wrapped_labels_are_rejected_before_shuffling(tmp_path, sour
     assert str(tmp_path) in str(exc.value)
 
 
-def test_identical_text_under_equivalent_labels_is_unambiguous():
+def test_identical_text_under_distinct_labels_is_allowed():
     item = _item(1)
-    item["choices"].append({"label": "[C]", "text": "choice 1C"})
+    item["choices"].append({"label": "[F]", "text": "choice 1C"})
     item["correct_choice"] = "(C)"
 
     normalized = _normalize_item(item, row_idx=0, source_path="qa.json")
