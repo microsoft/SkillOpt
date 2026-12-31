@@ -46,3 +46,19 @@ def test_child_can_drop_an_inherited_metric(tmp_path):
     child.write_text("_base_: base.yaml\nevaluation:\n  objective:\n    metrics:\n      soft: null\n")
     spec = configured_objective(flatten_config(load_config(str(child))))
     assert list(spec["metrics"]) == ["hard"]
+
+
+@pytest.mark.parametrize("source", ["env:\n  objective: custom\n", "env: custom\n"])
+def test_env_objective_override_names_the_conflicting_key(tmp_path, source):
+    config = tmp_path / "config.yaml"
+    config.write_text(source)
+    with pytest.raises(ValueError, match=r"env\.objective.*evaluation\.objective"):
+        flatten_config(load_config(str(config), ["env.objective=custom"]))
+
+
+@pytest.mark.parametrize("evaluation", ["", "evaluation:\n  gate_metric: named\n  objective: {}\n"])
+def test_env_objective_cannot_mask_selection_settings(evaluation, tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text(evaluation + "env:\n  objective: custom\n")
+    with pytest.raises(ValueError, match=r"env\.objective.*evaluation\.objective"):
+        flatten_config(load_config(str(config)))
