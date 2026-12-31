@@ -19,6 +19,7 @@ import math
 import os
 import random
 import re
+import shutil
 import time
 import tempfile
 from collections import defaultdict
@@ -401,6 +402,30 @@ def _load_skill(out_root: str, step: int) -> str:
     path = os.path.join(out_root, "skills", f"skill_v{step:04d}.md")
     with open(path) as f:
         return f.read()
+
+
+def _save_candidate_skill(directory: str, candidate_skill: str) -> None:
+    """Write ``candidate_skill.md`` before the candidate's selection rollout.
+
+    A resumed step asks the optimizer again, so its candidate can differ from
+    the one an interrupted run was evaluating in the same directory. Rollouts
+    resume by task id only, so rows saved for another candidate are removed
+    here; rows saved for this same candidate are kept.
+    """
+    path = os.path.join(directory, "candidate_skill.md")
+    stale_dirs = glob.glob(os.path.join(glob.escape(directory), "selection_eval*"))
+    if stale_dirs:
+        try:
+            with open(path) as f:
+                saved_skill = f.read()
+        except (OSError, UnicodeDecodeError):
+            saved_skill = None
+        if saved_skill != candidate_skill:
+            print("    [resume] candidate changed: discarding the interrupted selection results")
+            for stale_dir in stale_dirs:
+                shutil.rmtree(stale_dir)
+    with open(path, "w") as f:
+        f.write(candidate_skill)
 
 
 def _load_meta_skill_content(out_root: str, epoch: int) -> str:
@@ -1494,8 +1519,7 @@ class ReflACTTrainer:
                             candidate_skill = notes_candidate
                             notes_only_step = True
                             step_rec["notes_only_candidate"] = True
-                            with open(os.path.join(step_dir, "candidate_skill.md"), "w") as f:
-                                f.write(candidate_skill)
+                            _save_candidate_skill(step_dir, candidate_skill)
                             cand_hash = skill_hash(candidate_skill)
                             step_rec["candidate_hash"] = cand_hash
                             step_rec["candidate_skill_len"] = len(candidate_skill)
@@ -1674,8 +1698,7 @@ class ReflACTTrainer:
                         candidate_skill = _flush_skill_aware_appendix(
                             candidate_skill, all_raw_patches, step_rec, step_dir, cfg,
                         )
-                    with open(os.path.join(step_dir, "candidate_skill.md"), "w") as f:
-                        f.write(candidate_skill)
+                    _save_candidate_skill(step_dir, candidate_skill)
                     if apply_report:
                         with open(os.path.join(step_dir, "edit_apply_report.json"), "w") as f:
                             json.dump(apply_report, f, indent=2, ensure_ascii=False)
@@ -2094,8 +2117,7 @@ class ReflACTTrainer:
                             current_skill, slow_result["slow_update_content"],
                         )
                         slow_candidate_hash = skill_hash(slow_candidate)
-                        with open(os.path.join(slow_dir, "candidate_skill.md"), "w") as f:
-                            f.write(slow_candidate)
+                        _save_candidate_skill(slow_dir, slow_candidate)
                         slow_result["time_s"] = slow_time
                         slow_result["prev_hard"] = prev_hard
                         slow_result["curr_hard"] = curr_hard
