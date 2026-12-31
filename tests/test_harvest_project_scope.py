@@ -30,6 +30,23 @@ class TestProjectMatchesInvokedScope(unittest.TestCase):
         self.assertTrue(_project_matches("/other", ["/other"], "/repo"))
         self.assertFalse(_project_matches("/other", ["/third"], "/repo"))
 
+    def test_empty_recorded_project_never_matches_cwd_for_restricted_scope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = os.path.join(tmp, "work", "repo")
+            sub = os.path.join(repo, "pkg")
+            os.makedirs(sub)
+            prev_cwd = os.getcwd()
+            os.chdir(repo)
+            try:
+                self.assertFalse(_project_matches("", "invoked", repo))
+                self.assertFalse(_project_matches("", "invoked", sub))
+                self.assertFalse(_project_matches("", [repo], ""))
+                self.assertFalse(_project_matches(repo, [""], ""))
+                self.assertTrue(_project_matches("", "all", repo))
+                self.assertTrue(_project_matches("", "invoked", ""))
+            finally:
+                os.chdir(prev_cwd)
+
 
 class TestAncestorInScope(unittest.TestCase):
     def test_home_and_filesystem_root_are_never_in_scope(self):
