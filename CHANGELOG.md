@@ -7,6 +7,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
+- **Optional Dokimi environment** for Docker-verified coding tasks with forced
+  or discovery skill loading, task-level rewards and measured rollout costs.
+  Install `skillopt[dokimi]` and use a separate Dokimi checkout.
 - **Weighted selection objectives** can combine task quality, cost, turns and
   other measured metrics. Default selection stays unchanged unless you configure
   `evaluation.gate_metric: named` and `evaluation.objective`. With a named
@@ -173,6 +176,14 @@ All notable changes to SkillOpt are documented here. This project adheres to
   and evidence that accuracy and saved artifacts are unchanged.
 
 ### Fixed
+- SkillOpt's core Codex `codex_exec` target and optimizer CLI calls no longer
+  wait for plugin/MCP descendants that inherit stdout or stderr. The main
+  `codex exec` process can exit after writing its last message while a descendant
+  still holds a pipe open; pipe capture then blocked every successful rollout
+  until the task timeout. Those calls now capture output through temporary
+  files, normalize line endings like text-mode pipes, and retain timeout
+  diagnostics with the original budget. The standalone SkillOpt-Sleep Codex
+  backend is outside this change.
 - DocVQA and OfficeQA dataloaders read CSV and JSON files saved with a UTF-8
   byte-order mark (such as Excel's "CSV UTF-8" export). The BOM made the id
   column name unreadable, so every item got id `""`, all items shared one output
@@ -206,6 +217,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   Reproducibility: scores can change only for replies with one of these
   patterns, almost always upward. The one case that can go either way is a
   `python3` block followed by a `python` block, where the first is now used.
+- Semantic density counts leading words that span several tokens, such as
+  `DO NOT`, `MUST-NOT` or `必须`; before, they never matched. Runs with
+  `use_semantic_density: true` and such words in a custom
+  `evaluation.leading_words` list can gate differently. The default list is
+  unchanged (thanks @alibb007).
 - Chat backends that use the Responses API now send multimodal user content
   as input parts. Text parts become `input_text` and image parts become
   `input_image`, instead of the Python repr of the parts list.
@@ -416,6 +432,14 @@ All notable changes to SkillOpt are documented here. This project adheres to
   batch runners now delete those files for each pending task. Folders that
   are links, or that a finished task also uses, are left alone, and a file
   that can't be removed fails only its task (#539).
+- SpreadsheetBench removes `INPUT_PATH` and `OUTPUT_PATH` assignments from
+  generated code without breaking its syntax. The old line-based stripping left
+  fragments of multi-line assignments and emptied blocks that held only such an
+  assignment, so valid solutions failed with a SyntaxError. If the rewrite
+  fails or its result does not compile, the old line filter is tried first,
+  and the code runs unchanged only if that result does not compile either.
+  Reproducibility note: solutions that the old stripping broke now run, so
+  scores can rise relative to earlier runs (#606).
 - ALFWorld executes the action that the rollout records. The projection took
   the first `<action>` and the first `</action>` separately, so a `</action>`
   mentioned in the reasoning sent an empty action to the environment while the
@@ -685,6 +709,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   (`SessionDigest.feedback_by_turn`), and a task whose last negative turn is
   followed by approval is mined as `success`. Harvesters that do not record
   turn order keep the old rule (thanks @Vidwaansinghania).
+- Resuming a SearchQA, DocVQA, OfficeQA or LiveMathematicianBench rollout no
+  longer glues a new row onto a last `results.jsonl` line that has no newline.
+  Both rows on that line became unreadable, so the next resume ran those tasks
+  again. The unterminated line is now ended first. Files whose last line ends
+  in a newline are appended to exactly as before.
 
 ### Security
 - Prevent managed-identity credentials from being sent to non-Azure or

@@ -7,7 +7,7 @@ import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from skillopt.envs.livemathematicianbench.evaluator import evaluate
-from skillopt.envs.task_output import confined_task_output_dir, resume_batch
+from skillopt.envs.task_output import confined_task_output_dir, open_results_for_append, resume_batch
 from skillopt.model import chat_target, get_target_backend, is_target_exec_backend
 from skillopt.model.codex_harness import prepare_workspace, render_skill_md, run_target_exec
 from skillopt.prompts import load_prompt
@@ -373,7 +373,7 @@ def run_batch(
         res["fail_reason"] = f"error: {type(exc).__name__}: {exc}"
         return res
 
-    with open(results_path, "a") as outf:
+    with open_results_for_append(results_path) as outf:
         ex = ThreadPoolExecutor(max_workers=workers)
         try:
             futs = {

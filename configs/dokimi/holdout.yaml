@@ -1,0 +1,4 @@
+_base_: train.yaml
+env:
+  split_dir: eval/splits
+  dokimi_tasks_root: eval/tasks

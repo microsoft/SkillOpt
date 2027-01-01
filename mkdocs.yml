@@ -57,6 +57,7 @@ nav:
   - Extension Guides:
     - Offline Reproducibility Checker: guide/offline-reproducibility.md
     - Add a New Benchmark: guide/new-benchmark.md
+    - Executable Tasks with Dokimi: guide/dokimi.md
     - Local Environment Smoke Tests: guide/local-env-smoke.md
     - Add a New Model Backend: guide/new-backend.md
   - Reference:
