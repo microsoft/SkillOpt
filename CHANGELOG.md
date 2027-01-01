@@ -603,6 +603,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   only. For a Qwen target it then checks the server at the URL training uses.
   A role backend training would reject, such as `target_backend: codex`, is
   now reported before launch (#575).
+- The WebUI launch check reads the backend settings from the same environment as
+  training, with `.env` and `.secrets/*.env` applied. A bad value in the shell no
+  longer blocks a launch that `.env` fixes (#635).
 - The WebUI and the research MCP server read the training output as UTF-8. On
   Windows with a Chinese, Japanese or Korean code page, the WebUI stopped
   reading at the first `—` or `→`, and the training hung (#598).
