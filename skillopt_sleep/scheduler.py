@@ -150,7 +150,9 @@ def _runner_cmd(project: str, backend: str, extra: str, python: str,
                 f"& {_powershell_literal(python)} {quoted} "
                 f"*>> {_powershell_literal(log)}\n"
             )
-            with open(helper_script, "w", encoding="utf-8") as f:
+            # Windows PowerShell 5.1 reads a script without a BOM in the ANSI
+            # code page, which garbles every non-ASCII path in it.
+            with open(helper_script, "w", encoding="utf-8-sig") as f:
                 f.write(content)
         except OSError as exc:
             raise ValueError(f"could not create the Windows scheduler helper: {exc}") from exc
