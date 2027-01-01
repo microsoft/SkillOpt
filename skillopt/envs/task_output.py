@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+from typing import TextIO
 
 _SAFE_TASK_ID = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 
@@ -75,3 +76,16 @@ def resume_batch(
                 existing.append(row)
                 done_ids.add(task_id)
     return existing, [item for item in items if str(item["id"]) not in done_ids]
+
+
+def open_results_for_append(results_path: str, *, encoding: str | None = None) -> TextIO:
+    """Open a results file for appending, first ending a last row that has no newline."""
+    unterminated = False
+    if os.path.exists(results_path) and os.path.getsize(results_path) > 0:
+        with open(results_path, "rb") as f:
+            f.seek(-1, os.SEEK_END)
+            unterminated = f.read(1) != b"\n"
+    outf = open(results_path, "a", encoding=encoding)
+    if unterminated:
+        outf.write("\n")
+    return outf
