@@ -201,6 +201,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   Reproducibility: scores can change only for replies with one of these
   patterns, almost always upward. The one case that can go either way is a
   `python3` block followed by a `python` block, where the first is now used.
+- Semantic density counts leading words that span several tokens, such as
+  `DO NOT`, `MUST-NOT` or `必须`; before, they never matched. Runs with
+  `use_semantic_density: true` and such words in a custom
+  `evaluation.leading_words` list can gate differently. The default list is
+  unchanged (thanks @alibb007).
 - Chat backends that use the Responses API now send multimodal user content
   as input parts. Text parts become `input_text` and image parts become
   `input_image`, instead of the Python repr of the parts list.

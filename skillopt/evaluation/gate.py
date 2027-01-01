@@ -80,12 +80,23 @@ def compute_semantic_density(
     # Each CJK, kana or hangul character counts as one word. Otherwise a skill
     # written mostly in those scripts had only its few ASCII words in the
     # denominator, so one English keyword made its density look several times higher.
-    words = re.findall(r'[a-zA-Z0-9]+|[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]', skill.lower())
+    token_re = r'[a-zA-Z0-9]+|[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]'
+    words = re.findall(token_re, skill.lower())
     if not words:
         return 0.0
-    
-    leading_set = {w.lower() for w in leading_words}
-    leading_count = sum(1 for w in words if w in leading_set)
+
+    # A leading word is split the same way as the text. One that spans several
+    # tokens ("\u5fc5\u987b", "DO NOT", "MUST-NOT") is matched as a token sequence;
+    # compared as one token it could never match. Each word of the text counts
+    # at most once, so overlapping entries keep the density between 0 and 1.
+    covered: set[int] = set()
+    for w in leading_words:
+        toks = re.findall(token_re, w.lower())
+        n = len(toks)
+        for i in range(len(words) - n + 1 if n else 0):
+            if words[i:i + n] == toks:
+                covered.update(range(i, i + n))
+    leading_count = len(covered)
     return leading_count / len(words)
 
 
