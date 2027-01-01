@@ -72,6 +72,30 @@ def test_recorded_classification_is_a_declaration_only(sample: Path) -> None:
     assert any("not independent authentication" in text for text in report["limitations"])
 
 
+@pytest.mark.parametrize(
+    "filename, label, original, conflicting",
+    [
+        ("eval_summary.json", "summary", '"hard": 0.5', '"hard": 0.9, "hard": 0.5'),
+        ("split_manifest.json", "manifest", '"test": 2', '"test": 9, "test": 2'),
+        ("test/items.json", "test", '"id": "a"', '"id": "b", "id": "a"'),
+        ("results.jsonl", "results", '"hard":0.25', '"hard":0.9,"hard":0.25'),
+    ],
+)
+def test_repeated_json_fields_are_ambiguous(
+    sample: Path, filename: str, label: str, original: str, conflicting: str,
+) -> None:
+    path = sample / filename
+    text = path.read_text(encoding="utf-8")
+    assert original in text
+    path.write_text(text.replace(original, conflicting, 1), encoding="utf-8")
+    bind(sample)
+
+    report = run(sample)
+    assert report["status"] == "FAIL"
+    assert status(report, label) == "FAIL"
+    assert status(report, f"binding:{label}") == "PASS"
+
+
 def test_duplicate_split_id(sample: Path) -> None:
     write(sample / "test/items.json", [{"id": "a"}, {"id": "a"}])
     bind(sample)
