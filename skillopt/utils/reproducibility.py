@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from skillopt.datasets.base import SPLIT_NAMES
+from skillopt.utils.json_utils import jsonl_lines
 from skillopt.utils.scoring import compute_score
 
 PROTOCOL = "single_run_unweighted_all_items"
@@ -257,7 +258,7 @@ def audit(
         if not available["results"]:
             check("per_item_results", "MISSING", "Per-item results.jsonl unavailable; no aggregate verdict")
             return finish()
-        rows = [json.loads(line) for line in results_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        rows = [json.loads(line) for line in jsonl_lines(results_path.read_text(encoding="utf-8"))]
         ids = _ids(rows, "results")
         duplicates = sorted(key for key, count in Counter(ids).items() if count > 1)
         check("result_duplicates", "FAIL" if duplicates else "PASS", str(duplicates))

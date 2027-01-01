@@ -6,6 +6,16 @@ import re
 import warnings
 
 
+def jsonl_lines(text: str | None) -> list[str]:
+    """Return the non-blank lines of JSON Lines text, stripped.
+
+    Splits at newlines only. ``str.splitlines()`` also splits at U+0085, U+2028
+    and U+2029. JSON allows these unescaped in a string, so a record that
+    contains one would be cut in two.
+    """
+    return [line for raw_line in (text or "").split("\n") if (line := raw_line.strip())]
+
+
 def _top_level_brace_objects(text: str) -> list[str]:
     """Return every balanced *top-level* ``{...}`` span in ``text``.
 

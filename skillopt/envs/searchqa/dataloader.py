@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 
 from skillopt.datasets.base import SplitDataLoader
+from skillopt.utils.json_utils import jsonl_lines
 
 
 # ── Raw data loading utilities (for preprocessing / standalone eval) ─────
@@ -21,12 +22,7 @@ def _load_items(path: str) -> list[dict]:
     except json.JSONDecodeError:
         pass
 
-    items = []
-    for line in content.splitlines():
-        line = line.strip()
-        if line:
-            items.append(json.loads(line))
-    return items
+    return [json.loads(line) for line in jsonl_lines(content)]
 
 
 # ── Dataloader ───────────────────────────────────────────────────────────

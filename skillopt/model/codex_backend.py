@@ -22,6 +22,7 @@ from skillopt.model.common import (
     CompatToolFunction,
     TokenTracker,
 )
+from skillopt.utils.json_utils import jsonl_lines
 
 CODEX_BIN = os.environ.get("CODEX_EXEC_PATH") or os.environ.get("CODEX_CLI_BIN") or "codex"
 CODEX_PROFILE = os.environ.get("CODEX_EXEC_PROFILE") or os.environ.get("CODEX_PROFILE") or "review"
@@ -265,10 +266,7 @@ def _usage_from_event(usage: dict[str, Any] | None) -> dict[str, int]:
 
 
 def _extract_error(stdout: str, stderr: str) -> str:
-    for raw_line in reversed(stdout.splitlines()):
-        line = raw_line.strip()
-        if not line:
-            continue
+    for line in reversed(jsonl_lines(stdout)):
         try:
             payload = json.loads(line)
         except json.JSONDecodeError:
@@ -348,10 +346,7 @@ def _run_codex_exec(
 
         usage_info = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         fallback_text = ""
-        for raw_line in proc.stdout.splitlines():
-            line = raw_line.strip()
-            if not line:
-                continue
+        for line in jsonl_lines(proc.stdout):
             try:
                 payload = json.loads(line)
             except json.JSONDecodeError:

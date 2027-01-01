@@ -24,6 +24,8 @@ import subprocess
 import time
 from typing import Any
 
+from skillopt.utils.json_utils import jsonl_lines
+
 from .backend_config import get_copilot_chat_config
 from .common import CompatAssistantMessage, TokenTracker
 
@@ -79,9 +81,8 @@ def _messages_to_prompt(messages: list[dict[str, Any]]) -> str:
 def parse_copilot_jsonl(raw: str) -> str:
     """Concatenate assistant text from a Copilot JSONL event stream."""
     parts: list[str] = []
-    for line in (raw or "").splitlines():
-        line = line.strip()
-        if not line or not line.startswith("{"):
+    for line in jsonl_lines(raw):
+        if not line.startswith("{"):
             continue
         try:
             obj = json.loads(line)
