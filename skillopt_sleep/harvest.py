@@ -703,22 +703,28 @@ def _project_matches(project: str, scope: Any, invoked: str) -> bool:
     # Paths are compared as written and with symlinks resolved: Claude Code
     # records the physical cwd, while --project keeps the path as typed, so
     # `--project "$(pwd)"` from a symlinked ~/code/app (or /tmp/x on macOS)
-    # names the same directory another way. An empty recorded path is not
-    # resolved: it would stand for this process's cwd.
+    # names the same directory another way. An empty recorded path must never
+    # be passed to abspath/realpath under a restricted scope: both resolve ""
+    # to this process's cwd.
     if scope == "all":
         return True
     if isinstance(scope, (list, tuple)):
+        if not project:
+            return False
         return any(
             os.path.abspath(project) == os.path.abspath(p)
-            or (bool(project) and _resolved(project) == _resolved(p))
+            or _resolved(project) == _resolved(p)
             for p in scope
+            if p
         )
     # "invoked": match the invoked project (or a subdir of it)
     if not invoked:
         return True
+    if not project:
+        return False
     if _invoked_scope_matches(os.path.abspath(project), os.path.abspath(invoked)):
         return True
-    return bool(project) and _invoked_scope_matches(_resolved(project), _resolved(invoked))
+    return _invoked_scope_matches(_resolved(project), _resolved(invoked))
 
 
 def harvest(
