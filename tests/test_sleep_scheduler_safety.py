@@ -1,6 +1,7 @@
 """Safety and portability checks for the built-in sleep scheduler."""
 from __future__ import annotations
 
+import codecs
 import os
 import shlex
 import tempfile
@@ -95,6 +96,18 @@ class TestSleepSchedulerSafety(unittest.TestCase):
             self.assertIn("''", content)
             self.assertIn("-File", command)
             self.assertNotIn("run.cmd", command)
+
+    def test_windows_helper_starts_with_a_bom(self):
+        # Without it, powershell.exe (5.1) decodes the script in the ANSI code
+        # page and cannot find a project below a folder such as "José".
+        with tempfile.TemporaryDirectory(prefix="sleep-José-日本-") as project:
+            with mock.patch.object(scheduler.sys, "platform", "win32"):
+                scheduler._runner_cmd(project, "mock", "", "python.exe")
+            helper = os.path.join(project, ".skillopt-sleep", "run.ps1")
+            with open(helper, "rb") as handle:
+                raw = handle.read()
+        self.assertTrue(raw.startswith(codecs.BOM_UTF8))
+        self.assertIn(project, raw.decode("utf-8-sig"))
 
 
 if __name__ == "__main__":
