@@ -19,6 +19,7 @@ import math
 import os
 import random
 import re
+import shutil
 import time
 import tempfile
 from collections import defaultdict
@@ -401,6 +402,40 @@ def _load_skill(out_root: str, step: int) -> str:
     path = os.path.join(out_root, "skills", f"skill_v{step:04d}.md")
     with open(path) as f:
         return f.read()
+
+
+def _save_evaluated_skill(path: str, skill: str, rollout_dirs: list[str]) -> None:
+    """Write ``skill`` to ``path`` before its selection rollout in ``rollout_dirs``.
+
+    A resumed step asks the optimizer again, so its skill can differ from the
+    one an interrupted run was evaluating in the same directory. Rollouts
+    resume by task id only, so rows saved for another skill are removed here;
+    rows saved for this same skill are kept.
+    """
+    stale_dirs = [directory for directory in rollout_dirs if os.path.isdir(directory)]
+    if stale_dirs:
+        try:
+            with open(path, encoding="utf-8", newline="") as f:
+                saved_skill = f.read()
+        except (OSError, UnicodeDecodeError):
+            saved_skill = None
+        if saved_skill != skill:
+            print("    [resume] skill changed: discarding the interrupted selection results")
+            for stale_dir in stale_dirs:
+                shutil.rmtree(stale_dir)
+    # newline="" keeps "\r\n", so the same skill compares equal on resume.
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(skill)
+
+
+def _save_candidate_skill(directory: str, candidate_skill: str) -> None:
+    """Write ``candidate_skill.md`` before the candidate's selection rollout."""
+    _save_evaluated_skill(
+        os.path.join(directory, "candidate_skill.md"), candidate_skill,
+        # Only the candidate's own rollouts. Annotation rollouts such as
+        # selection_eval_appendix are checked against annotated_skill.md.
+        [os.path.join(directory, name) for name in ("selection_eval", "selection_eval_injected")],
+    )
 
 
 def _load_meta_skill_content(out_root: str, epoch: int) -> str:
@@ -1273,6 +1308,9 @@ class ReflACTTrainer:
             # incumbent score paired with the actual text used for the next rollout.
             if objective is None or proposed == current_skill:
                 return proposed, current_score
+            _save_evaluated_skill(
+                os.path.join(os.path.dirname(directory), "annotated_skill.md"), proposed, [directory],
+            )
             hard, soft = measure_selection(proposed, directory)
             score = selection_score(proposed, hard, soft)
             if current_score is None or score is None:
@@ -1494,8 +1532,7 @@ class ReflACTTrainer:
                             candidate_skill = notes_candidate
                             notes_only_step = True
                             step_rec["notes_only_candidate"] = True
-                            with open(os.path.join(step_dir, "candidate_skill.md"), "w") as f:
-                                f.write(candidate_skill)
+                            _save_candidate_skill(step_dir, candidate_skill)
                             cand_hash = skill_hash(candidate_skill)
                             step_rec["candidate_hash"] = cand_hash
                             step_rec["candidate_skill_len"] = len(candidate_skill)
@@ -1674,8 +1711,7 @@ class ReflACTTrainer:
                         candidate_skill = _flush_skill_aware_appendix(
                             candidate_skill, all_raw_patches, step_rec, step_dir, cfg,
                         )
-                    with open(os.path.join(step_dir, "candidate_skill.md"), "w") as f:
-                        f.write(candidate_skill)
+                    _save_candidate_skill(step_dir, candidate_skill)
                     if apply_report:
                         with open(os.path.join(step_dir, "edit_apply_report.json"), "w") as f:
                             json.dump(apply_report, f, indent=2, ensure_ascii=False)
@@ -2094,8 +2130,7 @@ class ReflACTTrainer:
                             current_skill, slow_result["slow_update_content"],
                         )
                         slow_candidate_hash = skill_hash(slow_candidate)
-                        with open(os.path.join(slow_dir, "candidate_skill.md"), "w") as f:
-                            f.write(slow_candidate)
+                        _save_candidate_skill(slow_dir, slow_candidate)
                         slow_result["time_s"] = slow_time
                         slow_result["prev_hard"] = prev_hard
                         slow_result["curr_hard"] = curr_hard

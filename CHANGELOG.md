@@ -574,6 +574,17 @@ All notable changes to SkillOpt are documented here. This project adheres to
   `results.jsonl` also holds other tasks' rows (for example `skillopt-eval`
   reusing one `--out_root` for several splits) can now score higher or lower.
   Fresh runs and ordinary trainer resumes are unchanged (#604).
+- Resuming training after an interruption no longer gates a new candidate on the
+  previous candidate's answers. The optimizer is asked again on resume, but the
+  interrupted `selection_eval` rows were reused by task ID, so the score mixed
+  two skills. When the new `candidate_skill.md` differs, the step's or slow
+  update's saved selection results are now removed and the log says so; the same
+  candidate still reuses them. A named objective that scores un-gated appendix
+  notes separately had the same problem, so the annotated skill is now saved as
+  `annotated_skill.md` and compared too. Reproducibility: runs resumed in the middle of a
+  selection evaluation can take other gate decisions. Uninterrupted runs are
+  unchanged, except that a run with a named objective and skill-aware notes also
+  saves `annotated_skill.md`.
 - The LiveMathematicianBench loader normalizes choice labels with the
   evaluator's `normalize_label`. Wrapped labels such as `(B)`, `[B]` and
   `**B**` now keep the correct answer through choice shuffling, and a missing
