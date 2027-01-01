@@ -135,10 +135,12 @@ def test_resumed_step_does_not_score_another_notes_rows(tmp_path, monkeypatch, c
     assert answered[eval_dir] == ["v0", "v1", "v2", "v3"]
 
 
-def test_resumed_step_keeps_rows_of_the_same_notes(tmp_path, monkeypatch):
+# Both BAD candidates are rejected, so the annotated skill stays the same.
+@pytest.mark.parametrize(("interrupted", "resumed"), [("neutral", "neutral"), ("BAD", "BAD again")])
+def test_resumed_step_keeps_rows_of_the_same_notes(tmp_path, monkeypatch, interrupted, resumed):
     eval_dir = "steps/step_0001/selection_eval_appendix"
-    _run(tmp_path, monkeypatch, "neutral", note="GOOD", interrupt_dir=eval_dir)
-    answered = _run(tmp_path, monkeypatch, "neutral", note="GOOD")
+    _run(tmp_path, monkeypatch, interrupted, note="GOOD", interrupt_dir=eval_dir)
+    answered = _run(tmp_path, monkeypatch, resumed, note="GOOD")
 
     assert answered[eval_dir] == ["v3"]
 

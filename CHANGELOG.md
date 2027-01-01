@@ -562,7 +562,8 @@ All notable changes to SkillOpt are documented here. This project adheres to
   notes separately had the same problem, so the annotated skill is now saved as
   `annotated_skill.md` and compared too. Reproducibility: runs resumed in the middle of a
   selection evaluation can take other gate decisions. Uninterrupted runs are
-  unchanged.
+  unchanged, except that a run with a named objective and skill-aware notes also
+  saves `annotated_skill.md`.
 - The LiveMathematicianBench loader normalizes choice labels with the
   evaluator's `normalize_label`. Wrapped labels such as `(B)`, `[B]` and
   `**B**` now keep the correct answer through choice shuffling, and a missing

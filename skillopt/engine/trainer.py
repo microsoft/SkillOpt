@@ -432,7 +432,9 @@ def _save_candidate_skill(directory: str, candidate_skill: str) -> None:
     """Write ``candidate_skill.md`` before the candidate's selection rollout."""
     _save_evaluated_skill(
         os.path.join(directory, "candidate_skill.md"), candidate_skill,
-        glob.glob(os.path.join(glob.escape(directory), "selection_eval*")),
+        # Only the candidate's own rollouts. Annotation rollouts such as
+        # selection_eval_appendix are checked against annotated_skill.md.
+        [os.path.join(directory, name) for name in ("selection_eval", "selection_eval_injected")],
     )
 
 
