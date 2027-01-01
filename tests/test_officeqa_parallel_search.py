@@ -36,13 +36,15 @@ def transport(monkeypatch):
     import httpx
 
     requests = []
-    behavior = {"payload": PAYLOAD, "error": None, "delay": False}
+    behavior = {"payload": PAYLOAD, "error": None, "delay_at": None}
     original_client = httpx.AsyncClient
 
     async def handler(request):
         body = json.loads(request.content) if request.content else {}
         requests.append((request, body))
         method = body.get("method")
+        if method and method == behavior["delay_at"]:
+            await asyncio.Event().wait()
         if method == "notifications/initialized":
             return httpx.Response(202)
         if method == "initialize":
@@ -50,8 +52,6 @@ def transport(monkeypatch):
         elif method == "tools/list":
             result = {"tools": [{"name": "web_search", "inputSchema": {"type": "object"}}]}
         elif method == "tools/call":
-            if behavior["delay"]:
-                await asyncio.Event().wait()
             if behavior["error"]:
                 result = {"content": [{"type": "text", "text": behavior["error"]}], "isError": True}
             else:
@@ -256,15 +256,32 @@ def test_mcp_errors_fail_task_without_fallback(tmp_path, monkeypatch, transport,
 
 
 @requires_mcp
-def test_whole_mcp_request_has_a_deadline(transport):
-    transport[1]["delay"] = True
+@pytest.mark.parametrize("method", ["initialize", "tools/list", "tools/call"])
+def test_whole_mcp_request_has_a_deadline(transport, method):
+    transport[1]["delay_at"] = method
     with pytest.raises(TimeoutError):
         mcp_search.parallel_search(["treasury"], objective="history", session_id="a" * 32, timeout=0.05)
 
 
 @requires_mcp
+def test_timeout_while_closing_search_transport(transport, monkeypatch):
+    import httpx
+
+    timeout = httpx.ReadTimeout("session close timed out")
+
+    async def stall_on_close(self):
+        raise timeout
+
+    monkeypatch.setattr(httpx.MockTransport, "aclose", stall_on_close)
+    with pytest.raises(TimeoutError, match="deadline") as exc:
+        mcp_search.parallel_search(["treasury"], objective="history", session_id="a" * 32)
+    assert exc.value.__cause__ is timeout
+    assert any(body.get("method") == "tools/call" for _, body in transport[0])
+
+
+@requires_mcp
 def test_cancellation_closes_actual_mcp_session(transport):
-    transport[1]["delay"] = True
+    transport[1]["delay_at"] = "tools/call"
 
     async def cancel():
         task = asyncio.create_task(mcp_search._search(["treasury"], "history", "a" * 32, 20))
