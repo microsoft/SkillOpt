@@ -169,9 +169,8 @@ def test_scope_invoked_filters_by_project(tmp_path) -> None:
     assert ids == ["a"]
 
 
-def test_since_iso_compares_at_day_granularity(tmp_path) -> None:
-    # Timestamps mix "YYYY-MM-DD HH:MM:SS" and ISO-8601, so only the date part
-    # is safe to compare.
+def test_since_iso_accepts_both_timestamp_forms(tmp_path) -> None:
+    # Timestamps mix "YYYY-MM-DD HH:MM:SS" and ISO-8601.
     path = _store(
         tmp_path,
         [

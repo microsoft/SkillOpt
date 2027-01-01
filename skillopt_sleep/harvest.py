@@ -22,6 +22,7 @@ import re
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional
 
+from skillopt_sleep import cjk
 from skillopt_sleep.types import SessionDigest
 
 
@@ -166,7 +167,11 @@ def _phrase_re(phrase: str) -> "re.Pattern[str]":
     Plain ``in`` matching let "correct" fire inside "incorrect", "nice" inside
     "Venice", "no," inside "piano," and "undo" inside "undoes". Lookarounds
     are used instead of ``\\b`` because some phrases end in punctuation.
+    CJK is written without spaces, so a CJK phrase matches as a substring.
     """
+    normalized = cjk.normalize(phrase)
+    if cjk.has_cjk(normalized):
+        return re.compile(re.escape(normalized))
     return re.compile(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)")
 
 
@@ -180,7 +185,10 @@ _NEGATION_BEFORE_RE = re.compile(
 def _detect_feedback(text: str) -> List[str]:
     # Curly apostrophes (common from macOS and mobile keyboards) would
     # otherwise hide "didn't" and "doesn't work".
-    low = text.lower().replace("\u2019", "'")
+    if cjk.has_cjk(text):
+        low = cjk.normalize(text).replace("\u2019", "'")
+    else:
+        low = text.lower().replace("\u2019", "'")
     sig: List[str] = []
     masked = list(low)
     for ph in _NEGATIVE_FEEDBACK:
@@ -194,9 +202,16 @@ def _detect_feedback(text: str) -> List[str]:
     masked = "".join(masked)
     for ph in _POSITIVE_FEEDBACK:
         for m in _phrase_re(ph).finditer(masked):
-            if not _NEGATION_BEFORE_RE.search(low[: m.start()]):
-                sig.append("pos:" + ph)
-                break
+            if _NEGATION_BEFORE_RE.search(low[: m.start()]):
+                continue
+            if (
+                cjk.has_cjk(ph)
+                and m.start() > 0
+                and low[m.start() - 1] in "不沒没別别未"
+            ):
+                continue
+            sig.append("pos:" + ph)
+            break
     return sig
 
 

@@ -1,0 +1,5 @@
+# Store text files with LF line endings; checkouts follow each user's settings.
+* text=auto
+# Windows batch files need CRLF to run reliably.
+*.cmd text eol=crlf
+*.bat text eol=crlf
