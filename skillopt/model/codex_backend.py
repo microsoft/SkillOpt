@@ -22,6 +22,7 @@ from skillopt.model.common import (
     CompatToolFunction,
     TokenTracker,
 )
+from skillopt.model.subprocess_capture import run_with_file_capture
 
 CODEX_BIN = os.environ.get("CODEX_EXEC_PATH") or os.environ.get("CODEX_CLI_BIN") or "codex"
 CODEX_PROFILE = os.environ.get("CODEX_EXEC_PROFILE") or os.environ.get("CODEX_PROFILE") or "review"
@@ -335,20 +336,15 @@ def _run_codex_exec(
 
         command.append("-")
 
-        proc = subprocess.run(
+        returncode, stdout, stderr = run_with_file_capture(
             command,
-            input=prompt,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            capture_output=True,
+            input_text=prompt,
             timeout=timeout,
-            check=False,
         )
 
         usage_info = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         fallback_text = ""
-        for raw_line in proc.stdout.splitlines():
+        for raw_line in stdout.splitlines():
             line = raw_line.strip()
             if not line:
                 continue
@@ -370,8 +366,8 @@ def _run_codex_exec(
         if not last_message:
             last_message = fallback_text.strip()
 
-        if proc.returncode != 0:
-            raise RuntimeError(_extract_error(proc.stdout, proc.stderr))
+        if returncode != 0:
+            raise RuntimeError(_extract_error(stdout, stderr))
         if not last_message:
             raise RuntimeError("Codex returned an empty final message")
         return last_message, usage_info
