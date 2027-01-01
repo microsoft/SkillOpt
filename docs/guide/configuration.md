@@ -83,8 +83,8 @@ than relying on a high-level shorthand:
 model:
   optimizer_backend: openai_compatible
   target_backend: openai_compatible
-  optimizer: deepseek-chat
-  target: deepseek-chat
+  optimizer: deepseek-v4-pro
+  target: deepseek-v4-pro
 ```
 
 The train/eval entry points apply `model.optimizer` and `model.target` after

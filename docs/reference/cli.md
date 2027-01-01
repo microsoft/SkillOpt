@@ -90,8 +90,8 @@ python scripts/train.py \
   --cfg-options \
     model.optimizer_backend=openai_compatible \
     model.target_backend=openai_compatible \
-    model.optimizer=deepseek-chat \
-    model.target=deepseek-chat
+    model.optimizer=deepseek-v4-pro \
+    model.target=deepseek-v4-pro
 ```
 
 To benchmark an installed, authenticated Cursor Agent through an environment

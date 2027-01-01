@@ -43,7 +43,7 @@ from skillopt.model.common import (
 BACKEND_NAME = "openai_compatible"
 
 # A neutral, widely-available default. Real deployments should set the model
-# explicitly (e.g. "deepseek-chat", "llama-3.3-70b-versatile", "qwen2.5:7b").
+# explicitly (e.g. "deepseek-v4-pro", "llama-3.3-70b-versatile", "qwen2.5:7b").
 _DEFAULT_BASE_URL = "https://api.openai.com/v1"
 
 
