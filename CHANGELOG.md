@@ -173,12 +173,14 @@ All notable changes to SkillOpt are documented here. This project adheres to
   and evidence that accuracy and saved artifacts are unchanged.
 
 ### Fixed
-- Codex CLI capture no longer waits for plugin/MCP descendants that inherit
-  stdout or stderr. The main `codex exec` process can exit after writing its
-  last message while a descendant still holds a pipe open; pipe capture then
-  blocked every successful rollout until the task timeout. Target and optimizer
-  CLI calls now capture output through temporary files, normalize line endings
-  like text-mode pipes, and retain timeout diagnostics with the original budget.
+- SkillOpt's core Codex `codex_exec` target and optimizer CLI calls no longer
+  wait for plugin/MCP descendants that inherit stdout or stderr. The main
+  `codex exec` process can exit after writing its last message while a descendant
+  still holds a pipe open; pipe capture then blocked every successful rollout
+  until the task timeout. Those calls now capture output through temporary
+  files, normalize line endings like text-mode pipes, and retain timeout
+  diagnostics with the original budget. The standalone SkillOpt-Sleep Codex
+  backend is outside this change.
 - `optimizer.skill_aware_gate_appendix` in a structured config, or passed with
   `--cfg-options`, now takes effect. It was silently ignored, so those runs used
   the default (`true`). With `false`, skill-aware notes are applied after the
