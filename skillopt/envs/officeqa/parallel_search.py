@@ -86,9 +86,8 @@ def parallel_search(
         error = exc
         while len(getattr(error, "exceptions", ())) == 1:
             error = error.exceptions[0]
-        if isinstance(error, asyncio.TimeoutError):
-            # Before 3.11 `asyncio.TimeoutError` is its own class rather than the
-            # built-in one, so normalize the deadline for callers on every version.
+        if isinstance(error, (asyncio.TimeoutError, httpx.TimeoutException)):
+            # HTTPX can also time out during session cleanup.
             raise TimeoutError(f"Parallel search exceeded its {timeout}s deadline") from exc
         if error is not exc:
             raise error from exc

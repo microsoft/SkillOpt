@@ -264,6 +264,22 @@ def test_whole_mcp_request_has_a_deadline(transport, method):
 
 
 @requires_mcp
+def test_timeout_while_closing_search_transport(transport, monkeypatch):
+    import httpx
+
+    timeout = httpx.ReadTimeout("session close timed out")
+
+    async def stall_on_close(self):
+        raise timeout
+
+    monkeypatch.setattr(httpx.MockTransport, "aclose", stall_on_close)
+    with pytest.raises(TimeoutError, match="deadline") as exc:
+        mcp_search.parallel_search(["treasury"], objective="history", session_id="a" * 32)
+    assert exc.value.__cause__ is timeout
+    assert any(body.get("method") == "tools/call" for _, body in transport[0])
+
+
+@requires_mcp
 def test_cancellation_closes_actual_mcp_session(transport):
     transport[1]["delay_at"] = "tools/call"
 
