@@ -337,7 +337,8 @@ All notable changes to SkillOpt are documented here. This project adheres to
   generated code without breaking its syntax. The old line-based stripping left
   fragments of multi-line assignments and emptied blocks that held only such an
   assignment, so valid solutions failed with a SyntaxError. If the rewrite
-  fails or its result does not parse, the code now runs unchanged.
+  fails or its result does not compile, the old line filter is tried first,
+  and the code runs unchanged only if that result does not compile either.
   Reproducibility note: solutions that the old stripping broke now run, so
   scores can rise relative to earlier runs (#606).
 - ALFWorld executes the action that the rollout records. The projection took

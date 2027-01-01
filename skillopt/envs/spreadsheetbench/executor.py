@@ -27,6 +27,8 @@ RUNNER_TEMPLATE = textwrap.dedent(
 
 # Variable names injected by the runner template; user assignments to these are stripped.
 _PATH_VAR_NAMES = frozenset({"INPUT_PATH", "OUTPUT_PATH"})
+# The old line filter also removes a path line that is itself invalid Python.
+_PATH_ASSIGN_RE = re.compile(r"^\s*(INPUT_PATH|OUTPUT_PATH)\s*=\s*.+$", re.MULTILINE)
 _LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
 
 _GENERATED_CODE_ENV_PASSTHROUGH = (
@@ -166,9 +168,15 @@ def _strip_path_assignments(code: str) -> str:
         if cleaned != code:
             # Parsing alone misses invalid scopes, such as a lost nonlocal binding.
             compile(cleaned, "<spreadsheetbench>", "exec", dont_inherit=True)
+        return cleaned
+    except Exception:
+        pass
+    try:
+        cleaned = _PATH_ASSIGN_RE.sub("", code)
+        compile(cleaned, "<spreadsheetbench>", "exec", dont_inherit=True)
+        return cleaned
     except Exception:
         return code
-    return cleaned
 
 
 def generated_code_env(work_dir: str, temp_dir: str) -> dict[str, str]:

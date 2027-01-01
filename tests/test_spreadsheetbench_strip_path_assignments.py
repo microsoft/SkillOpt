@@ -259,13 +259,29 @@ def test_returns_code_unchanged_when_rewrite_fails(code):
 
 
 @pytest.mark.parametrize("error", [ValueError, RecursionError, MemoryError])
-def test_returns_code_unchanged_when_parser_raises(monkeypatch, error):
+def test_uses_line_filter_when_parser_raises(monkeypatch, error):
     def fail(*args, **kwargs):
         raise error
 
-    code = 'INPUT_PATH = "wrong_in.xlsx"\n'
+    code = 'INPUT_PATH = "wrong_in.xlsx"\nprint(INPUT_PATH)\n'
     with monkeypatch.context() as patch:
         patch.setattr(ast, "parse", fail)
         cleaned = _strip_path_assignments(code)
 
-    assert cleaned == code
+    assert cleaned == "\nprint(INPUT_PATH)\n"
+
+
+@pytest.mark.parametrize(
+    "path_line",
+    [
+        "INPUT_PATH = <input path>",
+        "INPUT_PATH = /data/in.xlsx",
+        r'INPUT_PATH = "C:\Users\me\in.xlsx"',
+    ],
+)
+def test_removes_path_line_that_is_invalid_python(tmp_path, path_line):
+    code = f"{path_line}\nwith open(OUTPUT_PATH, 'w') as f:\n    f.write(INPUT_PATH)\n"
+    output = tmp_path / "out.txt"
+
+    assert run_generated_code(code, "real_in.xlsx", str(output)) == (True, "")
+    assert output.read_text() == "real_in.xlsx"
