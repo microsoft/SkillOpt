@@ -60,6 +60,25 @@ or `skillopt/envs`. Performance claims need the exact commands, raw per-run
 numbers, and evidence that accuracy and saved artifacts are unchanged (or a
 stated, measured difference).
 
+## Third-party services
+
+**Model endpoints.** Providers that work with the `openai_compatible` backend can
+be listed on the [third-party endpoints page](docs/guide/third-party-endpoints.md),
+with one table row (name, base URL, one example model ID) and at most three lines
+of notes.
+
+- Notes cover only what changes a run: the model ID format, regional base URLs,
+  and any routing or fallback that can serve a different model. One docs link is
+  fine.
+- The example is a general-purpose chat model from the provider's public model
+  list, with its version in the name. It isn't a router, or a name that moves to
+  newer models, such as `deepseek-chat`.
+- No claims about price, speed, quality, privacy, data retention, safety or
+  compliance, and no sign-up, referral or tracking links. We don't join referral
+  or revenue-share programmes.
+- Say in the PR if you work for the provider.
+- We remove a row if we learn that its endpoint or example model no longer works.
+
 ## Code Style
 - Follow existing patterns in the codebase
 - Use type hints for function signatures

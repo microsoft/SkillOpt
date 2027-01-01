@@ -60,6 +60,7 @@ nav:
     - Executable Tasks with Dokimi: guide/dokimi.md
     - Local Environment Smoke Tests: guide/local-env-smoke.md
     - Add a New Model Backend: guide/new-backend.md
+    - Third-Party Model Endpoints: guide/third-party-endpoints.md
   - Reference:
     - Configuration Reference: reference/config.md
     - CLI Reference: reference/cli.md
