@@ -37,7 +37,7 @@ dependencies = [
 # Benchmark-specific dependencies
 alfworld = ["alfworld>=0.4.0", "gymnasium>=0.29.0"]
 # Claude model backend
-claude = ["claude-agent-sdk>=0.1.0", "json_repair>=0.61.0"]
+claude = ["claude-agent-sdk>=0.1.36", "json_repair>=0.61.0"]
 # Qwen local model backend (via vLLM)
 qwen = ["vllm>=0.4.0", "json_repair>=0.61.0"]
 # SearchQA data materialization
@@ -61,7 +61,7 @@ dev = ["ruff>=0.4.0", "pytest>=8.0.0"]
 all = [
     "alfworld>=0.4.0",
     "gymnasium>=0.29.0",
-    "claude-agent-sdk>=0.1.0",
+    "claude-agent-sdk>=0.1.36",
     "json_repair>=0.61.0",
 ]
 

@@ -841,10 +841,13 @@ def _run_claude_code_sdk_exec(
                 + "Return structured output whose final_response preserves required <answer>...</answer> tags."
             ),
         }
+        tools = ["Read", "Bash"] if allowed_tools is None else _tools_list(allowed_tools)
         kwargs: dict[str, Any] = {
             "system_prompt": system_prompt,
             "output_format": {"type": "json_schema", "schema": ANSWER_SCHEMA},
-            "allowed_tools": _tools_list(allowed_tools) or ["Read", "Bash"],
+            # allowed_tools only skips the permission prompt. tools sets what is available.
+            "tools": tools,
+            "allowed_tools": tools,
             "cwd": str(work_dir),
             "permission_mode": permission_mode or "bypassPermissions",
             "add_dirs": _validated_add_dirs(work_dir, data_dirs, images),

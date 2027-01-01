@@ -518,6 +518,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   task's final answer, scored, and passed to reflection. The call now raises, as
   the `codex_exec`, `cursor_exec` and `copilot_exec` paths already do, and the
   trace of every attempt is still saved (#482).
+- The `claude_code_exec` target gets only Read and Bash through the SDK too, as
+  it already did through the CLI. Before, it could also use tools such as Write
+  and WebSearch. `claude-agent-sdk` now needs to be 0.1.36 or newer (#637).
 - Claude token counts include prompt-cache tokens. Claude reports
   `input_tokens` without the tokens written to or read from the prompt cache,
   and Claude Code caches its own system prompt when prompt caching is on, so
