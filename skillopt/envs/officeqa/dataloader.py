@@ -73,13 +73,13 @@ class OfficeQADataLoader(SplitDataLoader):
         path = Path(split_path)
         csv_files = sorted(path.glob("*.csv"))
         if csv_files:
-            with csv_files[0].open(encoding="utf-8", newline="") as f:
+            with csv_files[0].open(encoding="utf-8-sig", newline="") as f:
                 reader = csv.DictReader(f)
                 return [_normalize_row(row) for row in reader]
 
         json_files = sorted(path.glob("*.json"))
         if json_files:
-            with json_files[0].open(encoding="utf-8") as f:
+            with json_files[0].open(encoding="utf-8-sig") as f:
                 data = json.load(f)
             if not isinstance(data, list):
                 raise ValueError(f"Expected JSON array in {json_files[0]}")
