@@ -30,6 +30,7 @@ A single `base_url` + `api_key` pair lets you point SkillOpt at, for example:
 | OrcaRouter | `https://api.orcarouter.ai/v1` | `openai/gpt-5.5` |
 | Cheaper Inference | `https://api.cheaperinference.com/v1` | `gpt-5.4-mini` |
 | Standard Compute | `https://api.stdcmpt.com/v1` | `deepseek/deepseek-v4-flash` |
+| Nodecode | `https://api.nodecode.ai/v1` | `nodecode-cyber-v1` |
 
 [OrcaRouter](https://www.orcarouter.ai) exposes OpenAI, Anthropic, Google,
 DeepSeek and other models behind one OpenAI-compatible endpoint. Its model IDs
@@ -48,6 +49,13 @@ The `StandardCompute` router model may route the baseline and candidate to
 different underlying models, so results are not reproducible; pin a model ID
 for training and evaluation. See its [docs](https://docs.standardcompute.com)
 for setup.
+
+On [Nodecode](https://nodecode.ai), pass the unnamespaced chat model ID
+`nodecode-cyber-v1` as listed by `GET https://api.nodecode.ai/v1/models` with
+an `sk-nc-` API key. The endpoint serves the pinned model directly with no
+auto-routing and memory-only zero data retention, so baseline and candidate
+runs target the same model. See the
+[Cyber v1 docs](https://nodecode.ai/docs/cyber) for setup.
 
 ### Python API
 
