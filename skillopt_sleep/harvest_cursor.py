@@ -237,7 +237,10 @@ def _project_dirs(projects_dir: str, scope: Any, invoked_project: str) -> List[t
         candidate = absolute_project
         while candidate:
             fallback = os.path.join(projects_dir, cursor_project_slug(candidate))
-            if os.path.isdir(os.path.join(fallback, "agent-transcripts")):
+            if (
+                os.path.isdir(os.path.join(fallback, "agent-transcripts"))
+                and not _workspace_path(fallback)
+            ):
                 matches.append((fallback, candidate))
                 break
             parent = os.path.dirname(candidate)
@@ -254,7 +257,7 @@ def _project_dirs(projects_dir: str, scope: Any, invoked_project: str) -> List[t
             ]
         else:
             fallback = os.path.join(projects_dir, cursor_project_slug(absolute_project))
-            choices = [(fallback, absolute_project)]
+            choices = [(fallback, absolute_project)] if not _workspace_path(fallback) else []
         for project_dir, workspace in choices:
             if project_dir not in seen:
                 selected.append((project_dir, workspace))
