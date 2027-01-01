@@ -7,15 +7,21 @@ from pathlib import Path
 from skillopt.datasets.base import SplitDataLoader
 
 
-def _parse_answers(raw: str) -> list[str]:
-    """Return the gold answers of a CSV row.
+def _answer_list(values: list | tuple) -> list[str]:
+    return [str(item).strip() for item in values if str(item).strip()]
+
+
+def _parse_answers(raw: object) -> list[str]:
+    """Return the gold answers of a CSV or JSON row.
 
     The answer column holds a list literal (``['1,234', '1234']``), a quoted
     string, or one plain answer. Only a list or quoted literal is evaluated: a
     plain answer such as ``1,234`` or ``0.50`` would otherwise become the tuple
     ``(1, 234)`` or the float ``0.5``.
     """
-    text = str(raw or "").strip()
+    if isinstance(raw, (list, tuple)):
+        return _answer_list(raw)
+    text = "" if raw is None else str(raw).strip()
     if not text:
         return []
     if text[0] not in "[\"'":
@@ -25,7 +31,7 @@ def _parse_answers(raw: str) -> list[str]:
     except Exception:
         return [text]
     if isinstance(parsed, list):
-        return [str(item).strip() for item in parsed if str(item).strip()]
+        return _answer_list(parsed)
     return [str(parsed).strip()]
 
 
@@ -37,9 +43,10 @@ def _extract_document_path(question: str) -> tuple[str, str]:
     return main.strip(), tail.strip()
 
 
-def _normalize_row(row: dict[str, str]) -> dict:
+def _normalize_row(row: dict) -> dict:
     question_text, document_path = _extract_document_path(str(row.get("question") or ""))
-    answers = _parse_answers(row.get("answer") or row.get("ground_truth") or "")
+    raw = next((row[key] for key in ("answers", "answer", "ground_truth") if row.get(key) not in (None, "")), None)
+    answers = _parse_answers(raw)
     image_path = str(row.get("image_path") or document_path or "").strip()
     task_type = str(row.get("topic") or row.get("category") or "docvqa").strip() or "docvqa"
     return {
@@ -60,11 +67,22 @@ def _normalize_row(row: dict[str, str]) -> dict:
 
 
 class DocVQADataLoader(SplitDataLoader):
+    def load_raw_items(self, data_path: str) -> list[dict]:
+        path = Path(data_path)
+        if path.suffix.lower() == ".csv" and path.is_file():
+            with path.open(encoding="utf-8", newline="") as f:
+                return list(csv.DictReader(f))
+        return super().load_raw_items(data_path)
+
     def load_split_items(self, split_path: str) -> list[dict]:
         path = Path(split_path)
         csv_files = sorted(path.glob("*.csv"))
-        if not csv_files:
-            raise FileNotFoundError(f"No .csv file found in {split_path}")
-        with csv_files[0].open(encoding="utf-8", newline="") as f:
-            reader = csv.DictReader(f)
-            return [_normalize_row(row) for row in reader]
+        # A ratio split always writes items.json, even when the source was CSV.
+        items_path = path / "items.json"
+        if self.split_mode == "ratio" and items_path.is_file():
+            rows = self.load_raw_items(str(items_path))
+        elif csv_files:
+            rows = self.load_raw_items(str(csv_files[0]))
+        else:
+            rows = super().load_split_items(split_path)
+        return [_normalize_row(row) for row in rows]
