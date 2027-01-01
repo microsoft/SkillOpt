@@ -65,6 +65,6 @@ class DocVQADataLoader(SplitDataLoader):
         csv_files = sorted(path.glob("*.csv"))
         if not csv_files:
             raise FileNotFoundError(f"No .csv file found in {split_path}")
-        with csv_files[0].open(encoding="utf-8", newline="") as f:
+        with csv_files[0].open(encoding="utf-8-sig", newline="") as f:
             reader = csv.DictReader(f)
             return [_normalize_row(row) for row in reader]

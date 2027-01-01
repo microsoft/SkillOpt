@@ -173,6 +173,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   and evidence that accuracy and saved artifacts are unchanged.
 
 ### Fixed
+- DocVQA and OfficeQA dataloaders read CSV and JSON files saved with a UTF-8
+  byte-order mark (such as Excel's "CSV UTF-8" export). The BOM made the id
+  column name unreadable, so every item got id `""`, all items shared one output
+  directory, and resume skipped the rest of the split. The files are now read with
+  `utf-8-sig`, which gives the same result for files without a BOM.
 - `optimizer.skill_aware_gate_appendix` in a structured config, or passed with
   `--cfg-options`, now takes effect. It was silently ignored, so those runs used
   the default (`true`). With `false`, skill-aware notes are applied after the
