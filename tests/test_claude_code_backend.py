@@ -26,7 +26,7 @@ from typing import Any
 import pytest
 
 from skillopt.gradient.reflect import fmt_minibatch_trajectories
-from skillopt.model import codex_harness
+from skillopt.model import backend_config, codex_harness
 from skillopt.model.codex_harness import (
     _json_dumps,
     _persist_claude_artifacts,
@@ -450,4 +450,44 @@ def test_sdk_chat_disables_tools(monkeypatch) -> None:
     )
 
     assert captured["tools"] == []
+    assert text == "ok"
+
+
+@pytest.mark.parametrize(
+    ("allowed_tools", "expected"),
+    [(None, ["Read", "Bash"]), ("Read, Grep", ["Read", "Grep"]), ([], [])],
+)
+def test_sdk_exec_limits_tools(tmp_path, monkeypatch, allowed_tools, expected) -> None:
+    captured: dict[str, Any] = {}
+
+    class _Client:
+        def __init__(self, options):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def query(self, prompt):
+            return None
+
+        async def receive_response(self):
+            yield types.SimpleNamespace(
+                structured_output={"final_response": "ok"}, is_error=False, result="", content=None, usage={}
+            )
+
+    sdk = types.ModuleType("claude_agent_sdk")
+    sdk.ClaudeAgentOptions = lambda **kwargs: captured.update(kwargs) or types.SimpleNamespace(**kwargs)
+    sdk.ClaudeSDKClient = _Client
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", sdk)
+    monkeypatch.setattr(backend_config, "CLAUDE_CODE_EXEC_USE_SDK", "sdk")
+
+    text, _raw = codex_harness.run_claude_code_exec(
+        work_dir=str(tmp_path), prompt="hi", model="", timeout=10, allowed_tools=allowed_tools
+    )
+
+    assert captured["tools"] == expected
+    assert captured["allowed_tools"] == expected
     assert text == "ok"

@@ -12,7 +12,7 @@ httpx>=0.27.0
 # gymnasium>=0.29.0
 
 # ── Optional: Claude model backend ────────────────
-# claude-agent-sdk>=0.1.0
+# claude-agent-sdk>=0.1.36
 
 # ── Optional: Qwen local model (via vLLM) ────────
 # vllm>=0.4.0
