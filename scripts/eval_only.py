@@ -73,6 +73,11 @@ _ENV_REGISTRY: dict[str, type] = {}
 
 def _register_builtins() -> None:
     try:
+        from skillopt.envs.dokimi.adapter import DokimiTaskAdapter
+        _ENV_REGISTRY["dokimi"] = DokimiTaskAdapter
+    except ImportError:
+        pass
+    try:
         from skillopt.envs.alfworld.adapter import ALFWorldAdapter
         _ENV_REGISTRY["alfworld"] = ALFWorldAdapter
     except ImportError:

@@ -1,0 +1,226 @@
+{
+  "schema_version": "task_runs.v1",
+  "run_id": "20261230T030827Z-c2e2b6f4",
+  "dokimi_version": "0.2.0",
+  "dokimi_commit": "3a040c9f14ed0acb5b764e49264f533696316f75",
+  "generated_at": "2026-12-30T03:08:27.530135Z",
+  "model": "us.anthropic.claude-haiku-5-5",
+  "baseline_harness": null,
+  "harnesses": [
+    "docker-claude-skill:/run/skill"
+  ],
+  "repeats": 1,
+  "tasks": [
+    {
+      "name": "52532",
+      "path": "/panel/tasks/52532",
+      "format": "harbor",
+      "schema_version": "1.3",
+      "metadata": {},
+      "verifier": {
+        "timeout_sec": 240
+      },
+      "agent": {
+        "timeout_sec": 300
+      },
+      "environment": {
+        "workdir": "/app",
+        "network_mode": "no-network",
+        "docker_image": "sha256:d0345b0e11713115411e02f0014ccf721e55c6a32804d4615628eeef15c95c3b",
+        "memory_mb": 3072,
+        "cpus": 2
+      }
+    },
+    {
+      "name": "41-47",
+      "path": "/panel/tasks/41-47",
+      "format": "harbor",
+      "schema_version": "1.3",
+      "metadata": {},
+      "verifier": {
+        "timeout_sec": 240
+      },
+      "agent": {
+        "timeout_sec": 300
+      },
+      "environment": {
+        "workdir": "/app",
+        "network_mode": "no-network",
+        "docker_image": "sha256:d0345b0e11713115411e02f0014ccf721e55c6a32804d4615628eeef15c95c3b",
+        "memory_mb": 3072,
+        "cpus": 2
+      }
+    }
+  ],
+  "results": [
+    {
+      "task": "52532",
+      "harness": "docker-claude-skill:/run/skill",
+      "returncode": 0,
+      "elapsed_sec": 39.433,
+      "reward": 0.0,
+      "passed": false,
+      "output_dir": "/run/trials/52532/harness/run1",
+      "operations": [
+        {
+          "type": "harness",
+          "name": "docker-claude-skill:/run/skill",
+          "status": "ok",
+          "elapsed_sec": 0.0,
+          "metadata": {
+            "kind": "docker",
+            "task": "52532",
+            "model": "us.anthropic.claude-haiku-5-5",
+            "mode": "claude"
+          }
+        },
+        {
+          "type": "loop",
+          "name": "claude-turns",
+          "status": "ok",
+          "elapsed_sec": 31.697,
+          "metadata": {
+            "n_calls": 10
+          }
+        }
+      ],
+      "metrics": {
+        "dry_run": false,
+        "mode": "claude",
+        "image": {
+          "source": "docker_image",
+          "ref": "sha256:d0345b0e11713115411e02f0014ccf721e55c6a32804d4615628eeef15c95c3b",
+          "pulled": false,
+          "id": "sha256:d0345b0e11713115411e02f0014ccf721e55c6a32804d4615628eeef15c95c3b",
+          "repo_digests": [
+            "skillopt-spreadsheet-public@sha256:d0345b0e11713115411e02f0014ccf721e55c6a32804d4615628eeef15c95c3b"
+          ]
+        },
+        "completion_tokens": 6104,
+        "total_tokens": 6118,
+        "cost_usd": 0.006093705,
+        "n_calls": 10,
+        "cost_known_calls": 1,
+        "n_skill_invocations": 1,
+        "terminal_reason": "completed",
+        "operation_count": 2,
+        "operations_by_type": {
+          "harness": 1,
+          "loop": 1
+        },
+        "solver_started": true
+      },
+      "model": "us.anthropic.claude-haiku-5-5"
+    },
+    {
+      "task": "41-47",
+      "harness": "docker-claude-skill:/run/skill",
+      "returncode": 0,
+      "elapsed_sec": 109.5976,
+      "reward": 1.0,
+      "passed": true,
+      "output_dir": "/run/trials/41-47/harness/run1",
+      "operations": [
+        {
+          "type": "harness",
+          "name": "docker-claude-skill:/run/skill",
+          "status": "ok",
+          "elapsed_sec": 0.0,
+          "metadata": {
+            "kind": "docker",
+            "task": "41-47",
+            "model": "us.anthropic.claude-haiku-5-5",
+            "mode": "claude"
+          }
+        },
+        {
+          "type": "loop",
+          "name": "claude-turns",
+          "status": "ok",
+          "elapsed_sec": 96.663,
+          "metadata": {
+            "n_calls": 11
+          }
+        }
+      ],
+      "metrics": {
+        "dry_run": false,
+        "mode": "claude",
+        "image": {
+          "source": "docker_image",
+          "ref": "sha256:d0345b0e11713115411e02f0014ccf721e55c6a32804d4615628eeef15c95c3b",
+          "pulled": false,
+          "id": "sha256:d0345b0e11713115411e02f0014ccf721e55c6a32804d4615628eeef15c95c3b",
+          "repo_digests": [
+            "skillopt-spreadsheet-public@sha256:d0345b0e11713115411e02f0014ccf721e55c6a32804d4615628eeef15c95c3b"
+          ]
+        },
+        "completion_tokens": 21023,
+        "total_tokens": 21041,
+        "cost_usd": 0.015723645,
+        "n_calls": 11,
+        "cost_known_calls": 1,
+        "n_skill_invocations": 1,
+        "terminal_reason": "completed",
+        "operation_count": 2,
+        "operations_by_type": {
+          "harness": 1,
+          "loop": 1
+        },
+        "solver_started": true
+      },
+      "model": "us.anthropic.claude-haiku-5-5"
+    }
+  ],
+  "summary": {
+    "per_harness": {
+      "docker-claude-skill:/run/skill": {
+        "n": 2,
+        "passed": 1,
+        "errored": 0,
+        "elapsed_sec": 149.0306,
+        "operation_count": 4,
+        "operations_by_type": {
+          "harness": 2,
+          "loop": 2
+        },
+        "scored": 2,
+        "pass_rate": 0.5,
+        "pass_rate_ci": {
+          "lo": 0.0945,
+          "hi": 0.9055,
+          "confidence": 0.95,
+          "method": "wilson"
+        },
+        "skill_invocation_rate": 1.0,
+        "skill_invocation_n": 2,
+        "avg_reward": 0.5,
+        "cost": {
+          "total_cost_usd": 0.021817,
+          "cost_known_n": 2,
+          "cost_per_pass_usd": 0.021817,
+          "prompt_tokens": 32,
+          "completion_tokens": 27127,
+          "total_tokens": 27159,
+          "cache_read_tokens": 243640,
+          "cache_write_tokens": 46514
+        },
+        "per_task": {
+          "41-47": {
+            "n": 1,
+            "passed": 1,
+            "errored": 0,
+            "pass_rate": 1.0
+          },
+          "52532": {
+            "n": 1,
+            "passed": 0,
+            "errored": 0,
+            "pass_rate": 0.0
+          }
+        }
+      }
+    },
+    "comparisons": {}
+  }
+}

@@ -7,6 +7,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
+- **Optional Dokimi environment** for Docker-verified coding tasks with forced
+  or discovery skill loading, task-level rewards and measured rollout costs.
+  Install `skillopt[dokimi]` and use a separate Dokimi checkout.
 - **Weighted selection objectives** can combine task quality, cost, turns and
   other measured metrics. Default selection stays unchanged unless you configure
   `evaluation.gate_metric: named` and `evaluation.objective`. With a named
