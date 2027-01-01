@@ -176,6 +176,15 @@ All notable changes to SkillOpt are documented here. This project adheres to
   and evidence that accuracy and saved artifacts are unchanged.
 
 ### Fixed
+- SkillOpt-Sleep no longer counts sessions without a recorded folder as part of
+  the project it's run from. `--scope all` still includes them. An empty entry in
+  a project list no longer stands for the current folder (#622).
+- The Cursor harvester no longer mixes up two workspaces that share a storage
+  folder name, such as `/work/a-b` and `/work/a/b`, when Cursor recorded which one
+  the sessions belong to (#623).
+- The offline reproducibility check (`scripts/check_reproducibility.py`) fails a
+  file in which an object repeats a JSON key, instead of silently using the last
+  value (#631).
 - SkillOpt's core Codex `codex_exec` target and optimizer CLI calls no longer
   wait for plugin/MCP descendants that inherit stdout or stderr. The main
   `codex exec` process can exit after writing its last message while a descendant
@@ -184,11 +193,16 @@ All notable changes to SkillOpt are documented here. This project adheres to
   files, normalize line endings like text-mode pipes, and retain timeout
   diagnostics with the original budget. The standalone SkillOpt-Sleep Codex
   backend is outside this change.
-- DocVQA and OfficeQA dataloaders read CSV and JSON files saved with a UTF-8
-  byte-order mark (such as Excel's "CSV UTF-8" export). The BOM made the id
-  column name unreadable, so every item got id `""`, all items shared one output
-  directory, and resume skipped the rest of the split. The files are now read with
-  `utf-8-sig`, which gives the same result for files without a BOM.
+  Reproducibility: a call that finished while such a process was still running
+  could count as a timeout and score 0. It's now scored, so results can rise in
+  setups with long-running plugins. Output saved after a timeout now has `\n`
+  line endings, like other output.
+- DocVQA and OfficeQA read CSV split files, and OfficeQA reads JSON split files,
+  saved with a UTF-8 byte-order mark, such as Excel's "CSV UTF-8" export. In a CSV
+  file the mark became part of the first column's name, so if that was the ID
+  column, every item got ID `""`, all items shared one output directory, and
+  resume skipped the rest of the split. A JSON file failed to load. Files without
+  a mark load exactly as before (#633).
 - `optimizer.skill_aware_gate_appendix` in a structured config, or passed with
   `--cfg-options`, now takes effect. It was silently ignored, so those runs used
   the default (`true`). With `false`, skill-aware notes are applied after the
@@ -550,6 +564,10 @@ All notable changes to SkillOpt are documented here. This project adheres to
 - The `claude_code_exec` target gets only Read and Bash through the SDK too, as
   it already did through the CLI. Before, it could also use tools such as Write
   and WebSearch. `claude-agent-sdk` now needs to be 0.1.36 or newer (#637).
+  Reproducibility: `claude_code_exec` runs that used the SDK (the default when
+  `claude-agent-sdk` is installed) could use more tools before, such as Write and
+  WebSearch, so their scores aren't comparable with new runs. CLI runs are
+  unchanged.
 - Claude token counts include prompt-cache tokens. Claude reports
   `input_tokens` without the tokens written to or read from the prompt cache,
   and Claude Code caches its own system prompt when prompt caching is on, so
