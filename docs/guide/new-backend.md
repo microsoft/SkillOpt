@@ -30,6 +30,7 @@ A single `base_url` + `api_key` pair lets you point SkillOpt at, for example:
 | OrcaRouter | `https://api.orcarouter.ai/v1` | `openai/gpt-5.5` |
 | Cheaper Inference | `https://api.cheaperinference.com/v1` | `gpt-5.4-mini` |
 | Standard Compute | `https://api.stdcmpt.com/v1` | `deepseek/deepseek-v4-flash` |
+| Morse | `https://inference.trymorse.ai/v1` | `deepseek/deepseek-v4.1-flash` |
 
 [OrcaRouter](https://www.orcarouter.ai) exposes OpenAI, Anthropic, Google,
 DeepSeek and other models behind one OpenAI-compatible endpoint. Its model IDs
@@ -48,6 +49,15 @@ The `StandardCompute` router model may route the baseline and candidate to
 different underlying models, so results are not reproducible; pin a model ID
 for training and evaluation. See its [docs](https://docs.standardcompute.com)
 for setup.
+
+[Morse](https://trymorse.ai/inference) serves open-weight models (DeepSeek,
+GLM, Qwen, Kimi and others) with zero data retention behind one
+OpenAI-compatible endpoint. Its model IDs are namespaced by lab (e.g.
+`deepseek/deepseek-v4.1-flash`, `z-ai/glm-5.3`); pass an ID exactly as listed
+by the public `GET https://inference.trymorse.ai/v1/models`. There is no
+auto-routing model, so the baseline and candidate run on the model you pin.
+Keys come from the [Morse console](https://console.trymorse.ai); see its
+[docs](https://trymorse.ai/inference/docs) for setup.
 
 ### Python API
 
