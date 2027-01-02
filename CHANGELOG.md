@@ -176,6 +176,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   and evidence that accuracy and saved artifacts are unchanged.
 
 ### Fixed
+- Fail a SpreadsheetBench test case when its answer position is empty instead
+  of passing it with no cells compared, which gave any output workbook,
+  including a wrong one, a full score.
 - SkillOpt-Sleep no longer counts sessions without a recorded folder as part of
   the project it's run from. `--scope all` still includes them. An empty entry in
   a project list no longer stands for the current folder (#622).
