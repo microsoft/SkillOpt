@@ -93,7 +93,7 @@ def run_seed(backend, seed: str, skill: str, tasks: List, *,
     slow_text = None
     if nights >= 2 and slow_update:
         try:
-            from skillopt_sleep.slow_update import run_slow_update, replace_slow_field
+            from skillopt_sleep.slow_update import replace_slow_field, run_slow_update
             val_tasks = [t for t in tasks if t.split == "val"]
             prev_pairs = replay_batch(backend, val_tasks, first_night_skill, memory)
             curr_pairs = replay_batch(backend, val_tasks, cur, memory)
