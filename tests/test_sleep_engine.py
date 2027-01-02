@@ -82,6 +82,55 @@ class TestHarvest(unittest.TestCase):
         self.assertTrue(_is_meta_prompt("<system-reminder>x</system-reminder>"))
         self.assertFalse(_is_meta_prompt("please refactor the auth module"))
 
+    def test_headless_replay_duration_compares_instants_with_offsets_and_subseconds(self):
+        from skillopt_sleep.harvest import SessionDigest, _is_headless_replay
+
+        # 10-second real session expressed across different UTC offsets:
+        # 10:00:00+02:00 == 08:00:00Z, ended 10s later at 08:00:10Z.
+        cross_tz_real = SessionDigest(
+            session_id="s-cross-tz",
+            project="/repo/example",
+            started_at="2026-08-01T10:00:00+02:00",
+            ended_at="2026-08-01T08:00:10Z",
+            user_prompts=["Fix the login redirect"],
+            n_user_turns=1,
+        )
+        self.assertFalse(_is_headless_replay(cross_tz_real))
+
+        # 2.2-second programmatic call spanning 3 whole-second ticks:
+        # 10:00:00.900Z -> 10:00:03.100Z is 2.2s (< 3s).
+        sub3s_fractional = SessionDigest(
+            session_id="s-sub3s-frac",
+            project="/repo/example",
+            started_at="2026-08-01T10:00:00.900Z",
+            ended_at="2026-08-01T10:00:03.100Z",
+            user_prompts=["ping"],
+            n_user_turns=1,
+        )
+        self.assertTrue(_is_headless_replay(sub3s_fractional))
+
+        # 3.1-second real session starting late in a second must stay kept.
+        over3s_fractional = SessionDigest(
+            session_id="s-over3s-frac",
+            project="/repo/example",
+            started_at="2026-08-01T10:00:00.100Z",
+            ended_at="2026-08-01T10:00:03.200Z",
+            user_prompts=["Check status"],
+            n_user_turns=1,
+        )
+        self.assertFalse(_is_headless_replay(over3s_fractional))
+
+        # Unparseable timestamps do not crash and fall through to False.
+        malformed = SessionDigest(
+            session_id="s-malformed",
+            project="/repo/example",
+            started_at="not-a-timestamp",
+            ended_at="2026-08-01T10:00:01Z",
+            user_prompts=["Check status"],
+            n_user_turns=1,
+        )
+        self.assertFalse(_is_headless_replay(malformed))
+
     def _write_claude_session(self, path, turns):
         """Write one Claude Code transcript; ``turns`` are (role, text) pairs.
 

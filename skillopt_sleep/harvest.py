@@ -411,14 +411,10 @@ def _is_headless_replay(digest: "SessionDigest") -> bool:
     # prompt to also be short (<200 chars) to avoid false-positives on
     # real one-shot questions that Claude happens to answer quickly.
     if digest.started_at and digest.ended_at and len(prompt) < 200:
-        try:
-            fmt = "%Y-%m-%dT%H:%M:%S"
-            start = datetime.strptime(digest.started_at[:19], fmt)
-            end = datetime.strptime(digest.ended_at[:19], fmt)
-            if (end - start).total_seconds() < 3:
-                return True
-        except (ValueError, TypeError):
-            pass
+        start = _iso_epoch(digest.started_at)
+        end = _iso_epoch(digest.ended_at)
+        if start is not None and end is not None and (end - start) < 3:
+            return True
     return False
 
 
