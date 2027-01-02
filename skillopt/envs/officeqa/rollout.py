@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -65,6 +66,27 @@ _TOOL_SCHEMAS = [
         },
     },
 ]
+
+_GREP_REGEX_PROPERTY = {
+    "type": "boolean",
+    "description": (
+        "Set true to treat pattern as a case-insensitive regular expression. "
+        "Matching is per line. The default is a literal substring match."
+    ),
+}
+
+
+def _tool_schemas(grep_regex: bool = False) -> list:
+    """Tool schemas for the rollout. The regex option is offered only when enabled."""
+    if not grep_regex:
+        return _TOOL_SCHEMAS
+    schemas = copy.deepcopy(_TOOL_SCHEMAS)
+    for schema in schemas:
+        function = schema["function"]
+        if function["name"] == "grep":
+            function["parameters"]["properties"]["regex"] = dict(_GREP_REGEX_PROPERTY)
+    return schemas
+
 # The body may not contain another "<answer>", so an opening tag mentioned in the
 # reasoning before the real answer is not captured (as in the DocVQA evaluator).
 _FINAL_RE = re.compile(r"<answer>((?:(?!<answer>).)*?)</answer>", re.IGNORECASE | re.DOTALL)
@@ -571,6 +593,7 @@ def process_one(
     search_max_num_results: int = 4,
     search_timeout_seconds: int = 20,
     use_local_tools: bool = True,
+    grep_regex: bool = False,
     data_dirs: list[str] | str | None = None,
     diagnostic_mode: bool = False,
     diagnostic_instruction: str = "",
@@ -708,7 +731,7 @@ def process_one(
                     max_completion_tokens=max_completion_tokens,
                     retries=5,
                     stage="rollout",
-                    tools=_TOOL_SCHEMAS,
+                    tools=_tool_schemas(grep_regex),
                     tool_choice="auto",
                     return_message=True,
                 )
@@ -732,7 +755,7 @@ def process_one(
                         # treat it like unparsable arguments so the loop continues.
                         if not isinstance(arguments, dict):
                             arguments = {}
-                        cmd, obs = run_tool(tool_name, arguments, allowed_roots=docs_roots, allowed_files=allowed_files)
+                        cmd, obs = run_tool(tool_name, arguments, allowed_roots=docs_roots, allowed_files=allowed_files, grep_regex=grep_regex)
                         conversation.append({"type": "tool_call", "cmd": cmd, "obs": obs})
                         messages.append({
                             "role": "tool",
@@ -796,6 +819,7 @@ def run_batch(
     search_max_num_results: int = 4,
     search_timeout_seconds: int = 20,
     use_local_tools: bool = True,
+    grep_regex: bool = False,
     data_dirs: list[str] | str | None = None,
     diagnostic_mode: bool = False,
     diagnostic_instruction: str = "",
@@ -829,6 +853,7 @@ def run_batch(
                 search_max_num_results=search_max_num_results,
                 search_timeout_seconds=search_timeout_seconds,
                 use_local_tools=use_local_tools,
+                grep_regex=grep_regex,
                 data_dirs=data_dirs,
                 diagnostic_mode=diagnostic_mode,
                 diagnostic_instruction=diagnostic_instruction,

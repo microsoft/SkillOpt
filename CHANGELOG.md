@@ -7,6 +7,7 @@ All notable changes to SkillOpt are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
+- The OfficeQA `grep` tool accepts an optional `regex` argument when `env.grep_regex` is set to true. The option is off by default, so the tool schema and literal searches are unchanged. A regex runs in a child process with a 2-second limit, patterns are capped at 256 characters, and lines are cut at 4,000 characters. Each limit is reported in the result.
 - **Optional Dokimi environment** for Docker-verified coding tasks with forced
   or discovery skill loading, task-level rewards and measured rollout costs.
   Install `skillopt[dokimi]` and use a separate Dokimi checkout.

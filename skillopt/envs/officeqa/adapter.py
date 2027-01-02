@@ -35,7 +35,9 @@ class OfficeQAAdapter(EnvAdapter):
         search_timeout_seconds: int = 20,
         use_local_tools: bool = True,
         data_dirs: list[str] | str | None = None,
-        docs_dirs: list[str] | str | None = None,    ) -> None:
+        docs_dirs: list[str] | str | None = None,
+        grep_regex: bool = False,
+    ) -> None:
         self.workers = workers
         self.analyst_workers = analyst_workers
         self.failure_only = failure_only
@@ -52,6 +54,7 @@ class OfficeQAAdapter(EnvAdapter):
         self.search_timeout_seconds = int(search_timeout_seconds)
         self.use_local_tools = bool(use_local_tools)
         self.data_dirs = data_dirs if data_dirs is not None else docs_dirs
+        self.grep_regex = bool(grep_regex)
         self.dataloader = OfficeQADataLoader(
             split_dir=split_dir,
             data_path=data_path,
@@ -98,6 +101,7 @@ class OfficeQAAdapter(EnvAdapter):
             search_max_num_results=self.search_max_num_results,
             search_timeout_seconds=self.search_timeout_seconds,
             use_local_tools=self.use_local_tools,
+            grep_regex=self.grep_regex,
             data_dirs=self.data_dirs,
             diagnostic_mode=kwargs.get("diagnostic_mode", False),
             diagnostic_instruction=kwargs.get("diagnostic_instruction", ""),
