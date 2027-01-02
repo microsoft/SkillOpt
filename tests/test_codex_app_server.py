@@ -498,24 +498,40 @@ def test_pool_failure_wakes_waiter_and_replaces_worker():
 
 
 class _FailWithCloseError:
+    def __init__(self):
+        self.closed = False
+        self.close_attempts = 0
+
     def run_turn(self, **_kwargs):
         raise RuntimeError("turn failed")
 
     def healthy(self):
-        return True
+        return not self.closed
 
     def close(self):
-        raise RuntimeError("close failed")
+        self.close_attempts += 1
+        if self.close_attempts == 1:
+            raise RuntimeError("close failed")
+        self.closed = True
 
 
-def test_pool_cleanup_error_does_not_mask_turn_error():
+def test_pool_cleanup_error_keeps_worker_tracked_until_close_retry():
     pool = CodexAppServerPool(size=1, worker_factory=_FailWithCloseError)
 
     with pytest.raises(RuntimeError, match="turn failed"):
         pool.run_turn(model="test", prompt="hello")
 
-    assert pool._created == 0
+    assert pool._created == 1
+    assert len(pool._orphaned) == 1
+    worker = pool._orphaned[0]
+    assert not worker.closed
+    assert worker.close_attempts == 1
+
     pool.close()
+
+    assert worker.closed
+    assert worker.close_attempts == 2
+    assert pool._orphaned == []
 
 
 class _SlowCloseCodexWorker(CodexAppServerWorker):
@@ -842,6 +858,57 @@ def test_worker_counts_completed_turns_for_bounded_reuse():
     assert worker._completed_turns == 1
 
 
+def test_worker_run_turn_skips_trace_formatting(monkeypatch):
+    worker = _bare_worker(
+        [
+            {
+                "id": 1,
+                "result": {"thread": {"id": "thread-1"}},
+            },
+            {
+                "id": 2,
+                "result": {"turn": {"id": "turn-1"}},
+            },
+            {
+                "method": "item/completed",
+                "params": {
+                    "threadId": "thread-1",
+                    "turnId": "turn-1",
+                    "item": {
+                        "type": "agentMessage",
+                        "id": "message-1",
+                        "text": "OK",
+                    },
+                },
+            },
+            {
+                "method": "turn/completed",
+                "params": {
+                    "threadId": "thread-1",
+                    "turn": {
+                        "id": "turn-1",
+                        "status": "completed",
+                        "error": None,
+                    },
+                },
+            },
+        ]
+    )
+    monkeypatch.setattr(
+        codex_app_server,
+        "format_app_server_trace",
+        lambda *_args, **_kwargs: pytest.fail("trace was formatted"),
+    )
+
+    text, _usage_info = worker.run_turn(
+        model="test",
+        prompt="hello",
+        timeout=1,
+    )
+
+    assert text == "OK"
+
+
 def test_worker_stops_reusing_after_turn_limit(monkeypatch):
     worker = _bare_worker([])
     monkeypatch.setattr(codex_app_server, "_MAX_TURNS_PER_WORKER", 2)
@@ -979,9 +1046,11 @@ def test_worker_close_caps_wait_even_when_deadline_is_far():
 def test_worker_write_by_times_out_when_server_stops_reading():
     release = threading.Event()
     entered = threading.Event()
+    calls = []
     worker = _bare_worker([])
 
     def blocked_write(_payload):
+        calls.append(_payload)
         entered.set()
         release.wait(2)
 
@@ -989,10 +1058,13 @@ def test_worker_write_by_times_out_when_server_stops_reading():
     started = time.monotonic()
     with pytest.raises(TimeoutError, match="timed out"):
         worker._write_by(started + 0.05, {"method": "turn/start"})
+    with pytest.raises(TimeoutError, match="timed out"):
+        worker._write_by(time.monotonic() + 0.05, {"method": "turn/interrupt"})
 
     assert entered.is_set()
     assert time.monotonic() - started < 0.5
     assert worker._write_blocked
+    assert len(calls) == 1
     release.set()
 
 

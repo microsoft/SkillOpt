@@ -449,6 +449,8 @@ class CodexAppServerWorker:
 
     def _write_by(self, deadline: float, payload: dict[str, Any]) -> None:
         """Write, but give up at the deadline if the server stopped reading."""
+        if self._write_blocked:
+            raise TimeoutError("Codex app-server timed out")
         errors: list[BaseException] = []
 
         def send() -> None:
@@ -597,6 +599,7 @@ class CodexAppServerWorker:
         deadline: float | None = None,
         approval_policy: str = "never",
         sandbox: str = "read-only",
+        include_trace: bool = True,
     ) -> tuple[str, dict[str, int], str]:
         overall_deadline = (
             deadline
@@ -652,6 +655,8 @@ class CodexAppServerWorker:
                     protect_after_write=True,
                 )
             except CodexAppServerTurnStartedError as exc:
+                if not include_trace:
+                    raise
                 early_events = list(self._pending)[pending_before:]
                 if not early_events:
                     raise
@@ -689,16 +694,19 @@ class CodexAppServerWorker:
                         if not event_thread_id or event_thread_id == thread_id:
                             text, usage = extract_turn_result(events)
                             self._completed_turns += 1
-                            return (
-                                text,
-                                usage,
-                                format_app_server_trace(
+                            trace = ""
+                            if include_trace:
+                                trace = format_app_server_trace(
                                     events,
                                     prompt=prompt,
                                     usage=usage,
                                     sandbox=sandbox,
                                     effort=effort,
-                                ),
+                                )
+                            return (
+                                text,
+                                usage,
+                                trace,
                             )
                 raise TimeoutError(
                     f"Codex app-server timed out after {timeout or 300.0}s"
@@ -726,7 +734,7 @@ class CodexAppServerWorker:
                 if isinstance(exc, CodexAppServerTurnStartedError):
                     raise
                 partial_trace = ""
-                if events:
+                if include_trace and events:
                     partial_trace = format_app_server_trace(
                         events,
                         prompt=prompt,
@@ -740,6 +748,7 @@ class CodexAppServerWorker:
                 ) from exc
 
     def run_turn(self, **kwargs: Any) -> tuple[str, dict[str, int]]:
+        kwargs["include_trace"] = False
         text, usage, _trace = self.run_turn_with_trace(**kwargs)
         return text, usage
 
@@ -857,14 +866,33 @@ class CodexAppServerPool:
         self._worker_factory = worker_factory or CodexAppServerWorker
         self._worker_kwargs = worker_kwargs or {}
         self._idle: list[Any] = []
+        self._orphaned: list[Any] = []
         self._created = 0
         self._condition = threading.Condition()
         self._closed = False
+
+    def _reap_orphans_locked(self) -> None:
+        if not self._orphaned:
+            return
+        alive: list[Any] = []
+        for worker in self._orphaned:
+            try:
+                healthy = worker.healthy()
+            except Exception:
+                healthy = True
+            if healthy:
+                alive.append(worker)
+            else:
+                self._created = max(0, self._created - 1)
+        if len(alive) != len(self._orphaned):
+            self._orphaned = alive
+            self._condition.notify_all()
 
     def _acquire(self, deadline: float) -> Any:
         while True:
             stale = None
             with self._condition:
+                self._reap_orphans_locked()
                 while self._idle:
                     candidate = self._idle.pop()
                     if candidate.healthy():
@@ -924,6 +952,7 @@ class CodexAppServerPool:
     def _release(self, worker: Any, *, deadline: float | None = None) -> None:
         reusable = getattr(worker, "reusable", None)
         with self._condition:
+            self._reap_orphans_locked()
             if (
                 not self._closed
                 and worker.healthy()
@@ -941,18 +970,24 @@ class CodexAppServerPool:
         force: bool = False,
         deadline: float | None = None,
     ) -> None:
+        closed = False
         try:
             if isinstance(worker, CodexAppServerWorker):
                 worker.close(force=force, deadline=deadline)
             else:
                 worker.close()
+            closed = True
         except Exception:
-            # Cleanup must not mask the turn error or a successful result.
-            pass
-        finally:
-            with self._condition:
+            try:
+                closed = not worker.healthy()
+            except Exception:
+                closed = False
+        with self._condition:
+            if closed:
                 self._created = max(0, self._created - 1)
-                self._condition.notify_all()
+            else:
+                self._orphaned.append(worker)
+            self._condition.notify_all()
 
     def run_turn(self, **kwargs: Any) -> tuple[str, dict[str, int]]:
         deadline = kwargs.pop("_deadline", None)
@@ -995,12 +1030,20 @@ class CodexAppServerPool:
     def close(self) -> None:
         with self._condition:
             self._closed = True
-            workers = list(self._idle)
+            workers = list(self._idle) + list(self._orphaned)
             self._idle.clear()
+            self._orphaned.clear()
             self._created = max(0, self._created - len(workers))
             self._condition.notify_all()
         for worker in workers:
-            worker.close()
+            try:
+                worker.close()
+            except Exception:
+                if isinstance(worker, CodexAppServerWorker):
+                    try:
+                        worker.close(force=True)
+                    except Exception:
+                        pass
 
 
 _POOL_LOCK = threading.Lock()

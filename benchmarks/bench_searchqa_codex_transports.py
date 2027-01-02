@@ -1,4 +1,9 @@
-"""Compare one-shot CLI and persistent app-server Codex transports on SearchQA."""
+"""Compare one-shot CLI and persistent app-server Codex transports on SearchQA.
+
+App-server results use ``pool-cold``/``pool-warm`` labels because they describe
+worker-pool state. Provider caches are not reset between transports; run one
+transport per process when a stricter cold comparison is needed.
+"""
 from __future__ import annotations
 
 import argparse
@@ -30,6 +35,10 @@ def _parse_args() -> argparse.Namespace:
         "--transport",
         choices=("both", "cli", "app-server"),
         default="both",
+        help=(
+            "Run one transport or both in order; use separate invocations when "
+            "provider-cache isolation matters"
+        ),
     )
     return parser.parse_args()
 
@@ -134,11 +143,13 @@ def _run_once(
 def main() -> None:
     args = _parse_args()
     transports = ("cli", "app-server") if args.transport == "both" else (args.transport,)
-    records = [
-        _run_once(args, transport=transport, state=state)
-        for transport in transports
-        for state in ("cold", "warm")
-    ]
+    records = []
+    for transport in transports:
+        states = ("cold", "warm") if transport == "cli" else ("pool-cold", "pool-warm")
+        records.extend(
+            _run_once(args, transport=transport, state=state)
+            for state in states
+        )
     print("PARITY_RUN_RESULTS=" + json.dumps(records, ensure_ascii=False))
 
 
