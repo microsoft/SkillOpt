@@ -77,21 +77,41 @@ def _version_sort_key(name: str) -> tuple:
     """Order version directory names newest-last, numerically where possible.
 
     ``1.10.0`` must sort above ``1.9.0``, so the leading numeric segments
-    compare as ints rather than as strings. Anything after the first
-    non-numeric segment is a prerelease suffix (``2.0.0-beta``), and a bare
-    release outranks any prerelease sharing its numeric prefix — comparing the
-    segment lists alone would do the opposite, because a shorter list that is a
-    prefix of a longer one sorts lower. The name is the final tie-break so the
-    order is always total and deterministic.
+    compare as ints rather than as strings. Anything after a ``-`` separator
+    (including numeric prereleases like ``2.0.0-1``) or after the first
+    non-numeric token in the core version (``1.0.0rc1``) is a prerelease
+    suffix, and a bare release outranks any prerelease sharing its numeric
+    prefix. Build metadata after ``+`` (``2.0.0+20260101``) does not add
+    numeric core segments or demote a stable release to a prerelease.
+    Prerelease identifiers compare numerically when all digits (``beta.10``
+    above ``beta.2``). The name is the final tie-break so the order is always
+    total and deterministic.
     """
+    main_part = name.split("+", 1)[0]
+    core_part, _, pre_part = main_part.partition("-")
+
     numeric: List[int] = []
-    suffix: List[str] = []
-    for part in re.split(r"[._\-+]", name):
-        if part.isdigit() and not suffix:
+    pre_tokens: List[str] = []
+    for part in re.split(r"[._]", core_part):
+        if part.isdigit() and not pre_tokens:
             numeric.append(int(part))
         else:
-            suffix.append(part)
-    return (numeric, 0 if suffix else 1, suffix, name)
+            if not pre_tokens:
+                match = re.match(r"^(\d+)(.+)$", part)
+                if match:
+                    numeric.append(int(match.group(1)))
+                    pre_tokens.append(match.group(2))
+                    continue
+            pre_tokens.append(part)
+
+    if pre_part:
+        pre_tokens.extend(re.split(r"[._\-]", pre_part))
+
+    pre_key = [
+        (0, int(tok), "") if tok.isdigit() else (1, 0, tok)
+        for tok in pre_tokens
+    ]
+    return (numeric, 0 if pre_key else 1, pre_key, name)
 
 
 def _plugin_skills_root(plugin_dir: str) -> str:
