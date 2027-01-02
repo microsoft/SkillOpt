@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -211,7 +212,8 @@ def _validate_scheduler_text(label: str, value: str) -> None:
 def _powershell_literal(value: str) -> str:
     """Single-quoted PowerShell data literal."""
     _validate_scheduler_text("scheduler argument", value)
-    return "'" + value.replace("'", "''") + "'"
+    # PowerShell also ends a single-quoted string at these curly quotes.
+    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", value) + "'"
 
 
 def _windows_command_quote(value: str) -> str:
