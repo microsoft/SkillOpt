@@ -324,6 +324,12 @@ def is_structured(cfg: dict) -> bool:
 
 # ── Flatten ──────────────────────────────────────────────────────────────
 
+_ENV_OBJECTIVE_ERROR = (
+    "env.objective conflicts with evaluation.objective when settings are flattened. "
+    "Rename the environment option or configure evaluation.objective with evaluation.gate_metric=named."
+)
+
+
 def flatten_config(cfg: dict) -> dict:
     """Convert a structured config to the flat dict expected by the trainer.
 
@@ -352,6 +358,8 @@ def flatten_config(cfg: dict) -> dict:
     # Pass through env-specific keys not in the explicit mapping
     env_section = cfg.get("env", {})
     if isinstance(env_section, dict):
+        if "objective" in env_section:
+            raise ValueError(_ENV_OBJECTIVE_ERROR)
         mapped_env_keys = {
             k.split(".", 1)[1]
             for k in _FLATTEN_MAP
@@ -400,6 +408,9 @@ def apply_overrides(cfg: dict, overrides: list[str]) -> None:
         key, val_str = item.split("=", 1)
         val = _cast_value(val_str)
 
+        if key == "env.objective":
+            # Flat overrides lose the section name before flatten_config runs.
+            raise ValueError(_ENV_OBJECTIVE_ERROR)
         if key.startswith(("evaluation.objective.", "objective.")):
             fields = key.removeprefix("evaluation.").split(".")
             if not all(fields):

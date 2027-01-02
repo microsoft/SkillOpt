@@ -181,6 +181,7 @@ forwarded consistently to both SDK and CLI execution paths.
 | `optimizer.longitudinal_parse_retries` | int | `0` | Extra slow-update / meta-skill calls when the answer has no parsable content; a failed call is not retried |
 | `optimizer.use_meta_skill` | bool | `true` | Cross-epoch optimizer memory |
 | `optimizer.use_skill_aware_reflection` | bool | `false` | Enable skill-defect vs execution-lapse routing |
+| `optimizer.skill_aware_gate_appendix` | bool | `true` | With skill-aware reflection, evaluate notes with the candidate. Set to `false` to apply notes after the gate decision. |
 | `optimizer.skill_aware_appendix_source` | str | `both` | `both` or `failure_only` |
 | `optimizer.skill_aware_consolidate_threshold` | int | `0` | Appendix compaction threshold; `0` disables it |
 
