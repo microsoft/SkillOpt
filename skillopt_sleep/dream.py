@@ -63,7 +63,7 @@ def dream_augment(real_tasks: List[TaskRecord], *, factor: int = 1) -> List[Task
 
 def _tokens(text: str) -> set:
     if not cjk.has_cjk(text):
-        return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) > 2}
+        return {w for w in re.findall(r"[^\W_]+", (text or "").lower()) if len(w) > 2}
     return cjk.tokenize(text)
 
 
