@@ -31,7 +31,7 @@ from typing import List, Optional
 from skillopt_sleep.backend import get_backend
 from skillopt_sleep.consolidate import consolidate, select_gate_score
 from skillopt_sleep.experiments.gbrain_bench import (
-    available_seeds, find_data_root, load_seed,
+    available_seeds, find_data_root, load_seed, require_splits,
 )
 from skillopt_sleep.replay import aggregate_scores, replay_batch
 
@@ -39,8 +39,6 @@ from skillopt_sleep.replay import aggregate_scores, replay_batch
 def _holdout_hard(backend, tasks, skill, memory="") -> float:
     # transfer is measured on the true held-out TEST split
     ho = [t for t in tasks if t.split == "test"]
-    if not ho:
-        ho = [t for t in tasks if t.split in ("val", "holdout")] or tasks
     pairs = replay_batch(backend, ho, skill, memory)
     h, _s = aggregate_scores(pairs)
     return h
@@ -71,6 +69,7 @@ def run_seed(seed, skill, tasks, *, source, target, nights, edit_budget,
             val = val[:limit_holdout]
             test = test[:limit_holdout]
         tasks = train + val + test
+    require_splits(tasks)
 
     baseline_target = _holdout_hard(target, tasks, skill)
 

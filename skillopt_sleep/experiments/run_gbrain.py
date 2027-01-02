@@ -30,14 +30,13 @@ from skillopt_sleep.experiments.gbrain_bench import (
     available_seeds,
     find_data_root,
     load_seed,
+    require_splits,
 )
 from skillopt_sleep.replay import aggregate_scores, replay_batch
 
 
 def _score(backend, tasks, skill, memory, split="test", metric="mixed", w=0.5):
     sub = [t for t in tasks if t.split == split]
-    if not sub:  # fall back to val, then everything, so we never score on nothing
-        sub = [t for t in tasks if t.split == "val"] or tasks
     pairs = replay_batch(backend, sub, skill, memory)
     h, s = aggregate_scores(pairs)
     return h, s, select_gate_score(h, s, metric, w)
@@ -60,6 +59,7 @@ def run_seed(backend, seed: str, skill: str, tasks: List, *,
             val = val[:limit_holdout]
             test = test[:limit_holdout]
         tasks = train + val + test
+    require_splits(tasks)
     # final measure is TEST (the gbrain held-out set); val gates internally
     bh, bs, bscore = _score(backend, tasks, skill, memory, split="test")
     trace = [{"night": 0, "test_hard": round(bh, 3), "action": "baseline"}]
@@ -86,8 +86,6 @@ def run_seed(backend, seed: str, skill: str, tasks: List, *,
             "accepted": res.accepted,
             "edits": [e.content for e in res.applied_edits],
         })
-        if th >= 0.999:
-            break
 
     # ── SLOW UPDATE: consolidate cross-night experience into the protected
     # long-term field. Runs regardless of gate mode (it is what preserves
@@ -96,7 +94,7 @@ def run_seed(backend, seed: str, skill: str, tasks: List, *,
     if nights >= 2 and slow_update:
         try:
             from skillopt_sleep.slow_update import run_slow_update, replace_slow_field
-            val_tasks = [t for t in tasks if t.split == "val"] or tasks
+            val_tasks = [t for t in tasks if t.split == "val"]
             prev_pairs = replay_batch(backend, val_tasks, first_night_skill, memory)
             curr_pairs = replay_batch(backend, val_tasks, cur, memory)
             slow_text = run_slow_update(

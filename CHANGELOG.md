@@ -176,6 +176,12 @@ All notable changes to SkillOpt are documented here. This project adheres to
   and evidence that accuracy and saved artifacts are unchanged.
 
 ### Fixed
+- **SkillOpt-Sleep gbrain and transfer experiments** now require non-empty
+  train, validation and test splits and raise `ValueError` otherwise (a sweep
+  records it as an error row), instead of scoring the held-out gain on a
+  reused split. Direct runs always complete the planned number of nights;
+  test scores no longer stop training early, and slow update uses validation
+  tasks only.
 - SkillOpt-Sleep no longer counts sessions without a recorded folder as part of
   the project it's run from. `--scope all` still includes them. An empty entry in
   a project list no longer stands for the current folder (#622).
