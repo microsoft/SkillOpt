@@ -764,6 +764,36 @@ def test_worker_interrupted_turn_carries_partial_trace():
     assert "[reasoning]\npartial thought" in exc_info.value.partial_trace
 
 
+def test_worker_keeps_events_received_before_turn_start_response():
+    worker = _bare_worker(
+        [
+            {
+                "id": 1,
+                "result": {"thread": {"id": "thread-1"}},
+            },
+            {
+                "method": "item/agentMessage/delta",
+                "params": {
+                    "threadId": "thread-1",
+                    "turnId": "turn-1",
+                    "itemId": "message-1",
+                    "delta": "early answer",
+                },
+            },
+            None,
+        ]
+    )
+
+    with pytest.raises(CodexAppServerTurnStartedError) as exc_info:
+        worker.run_turn_with_trace(
+            model="test",
+            prompt="hello",
+            timeout=1,
+        )
+
+    assert "early answer" in exc_info.value.partial_trace
+
+
 def test_worker_counts_completed_turns_for_bounded_reuse():
     worker = _bare_worker(
         [

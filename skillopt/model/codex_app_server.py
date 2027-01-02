@@ -643,12 +643,29 @@ class CodexAppServerWorker:
                 turn_params["outputSchema"] = output_schema
             if effort is not None and str(effort).strip():
                 turn_params["effort"] = str(effort).strip()
-            turn_result = self._request(
-                "turn/start",
-                turn_params,
-                overall_deadline,
-                protect_after_write=True,
-            )
+            pending_before = len(self._pending)
+            try:
+                turn_result = self._request(
+                    "turn/start",
+                    turn_params,
+                    overall_deadline,
+                    protect_after_write=True,
+                )
+            except CodexAppServerTurnStartedError as exc:
+                early_events = list(self._pending)[pending_before:]
+                if not early_events:
+                    raise
+                partial_trace = format_app_server_trace(
+                    early_events,
+                    prompt=prompt,
+                    usage=_extract_turn_usage(early_events),
+                    sandbox=sandbox,
+                    effort=effort,
+                )
+                raise CodexAppServerTurnStartedError(
+                    str(exc),
+                    partial_trace=partial_trace,
+                ) from exc
             events: list[dict[str, Any]] = []
             try:
                 turn_id = str((turn_result.get("turn", {}) or {}).get("id", ""))
