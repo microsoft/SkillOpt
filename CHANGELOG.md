@@ -15,6 +15,24 @@ All notable changes to SkillOpt are documented here. This project adheres to
   `evaluation.gate_metric: named` and `evaluation.objective`. With a named
   objective, each new skill-aware annotation (an empty appendix marker or
   a notes flush) costs an extra selection rollout unless already cached.
+- **Persistent Codex app-server workers.** Opt in with
+  `model.codex_exec_app_server: true` to amortize Codex CLI startup across
+  calls. The optimizer and `codex_exec` target share a bounded pool configured
+  with `model.codex_exec_app_server_workers`; target threads use per-task
+  workspaces while preserving a stable worker root. Each request uses a fresh
+  ephemeral thread. The experimental transport is pinned to Codex CLI
+  `>=0.147.0,<0.148.0`; failures before `turn/start` is written fall back to the
+  one-shot path, while ambiguous or failed turns after that write never replay
+  the turn and preserve their partial trace, including streamed deltas, for the
+  optimizer. Workers recycle after 50 completed turns to bound the app-server's
+  in-memory thread cache, and version probing shares the call deadline.
+  Startup measurements are in
+  `benchmarks/bench_codex_app_server.py`.
+- **Opt-in Codex app-server traces.** App-server command, reasoning, plan,
+  web-search, file-change, MCP-tool, sub-agent, and message events are rendered
+  into the existing Codex trace format. Usage accounting uses the cumulative
+  thread total, while the trace's `tokens used` count uses uncached input plus
+  output like `codex exec`. The default `codex_exec` CLI transcript is unchanged.
 - **Slow-update / meta-skill input budget and parse retries** (both off by
   default). `optimizer.longitudinal_traj_char_budget` caps the total characters of
   the trajectories in the longitudinal comparison: short trajectories stay whole and
@@ -310,6 +328,10 @@ All notable changes to SkillOpt are documented here. This project adheres to
   down when the two sides name different scales (`$5.2 billion` vs `$5.2 million`:
   EM 1→0, F1 1→0.5). Results from before and after this change are not directly
   comparable.
+- An app-server failure before `turn/start` is written falls back to the one-shot
+  CLI using the remaining shared timeout budget. If the app-server exhausted the
+  budget, the CLI is not started; after the write, an ambiguous or failed turn is
+  never replayed.
 - OfficeQA matches a negative number written with a Unicode minus sign
   (U+2212) against its hyphen-minus form. PDF-extracted tables often write
   `−5.2` with U+2212, which normalized differently from the gold `-5.2`, so a

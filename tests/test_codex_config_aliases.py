@@ -807,3 +807,27 @@ def test_codex_optimizer_cli_forwards_network_and_web_search(
         f"sandbox_workspace_write.network_access={expected_network}" in overrides
     )
     assert f'web_search="{expected_search}"' in overrides
+
+
+def test_eval_only_codex_app_server_flags_map_to_config(monkeypatch):
+    from scripts import eval_only
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "eval_only.py",
+            "--config",
+            str(_DEFAULT_CONFIG),
+            "--skill",
+            "skillopt/envs/searchqa/skills/initial.md",
+            "--codex_exec_app_server",
+            "true",
+            "--codex_exec_app_server_workers",
+            "7",
+        ],
+    )
+    args = eval_only.parse_args()
+    cfg = eval_only.load_config(args)
+
+    assert cfg["codex_exec_app_server"] is True
+    assert cfg["codex_exec_app_server_workers"] == 7

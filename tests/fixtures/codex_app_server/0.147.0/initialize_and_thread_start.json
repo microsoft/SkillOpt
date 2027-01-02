@@ -1,0 +1,109 @@
+{
+  "codex_cli_version": "0.147.0",
+  "capture": "recorded from codex-cli 0.147.0 app-server --stdio with paths and ids redacted",
+  "initialize": {
+    "request": {
+      "method": "initialize",
+      "id": 1,
+      "params": {
+        "clientInfo": {
+          "name": "skillopt",
+          "title": "SkillOpt",
+          "version": "0.2.0"
+        },
+        "capabilities": {
+          "experimentalApi": true,
+          "requestAttestation": false
+        }
+      }
+    },
+    "messages": [
+      {
+        "id": 1,
+        "result": {
+          "userAgent": "Codex Desktop/0.147.0 (Windows 10.0.26100; x86_64) dumb (skillopt; 0.2.0)",
+          "codexHome": "<codex-home>",
+          "platformFamily": "windows",
+          "platformOs": "windows"
+        }
+      }
+    ]
+  },
+  "thread_start": {
+    "request": {
+      "method": "thread/start",
+      "id": 2,
+      "params": {
+        "model": "gpt-5",
+        "cwd": "<thread-cwd>",
+        "approvalPolicy": "never",
+        "sandbox": "read-only",
+        "ephemeral": true
+      }
+    },
+    "messages": [
+      {
+        "method": "remoteControl/status/changed",
+        "params": {
+          "status": "disabled",
+          "serverName": "<host>",
+          "installationId": "<installation-id>",
+          "environmentId": null
+        },
+        "emittedAtMs": 0
+      },
+      {
+        "id": 2,
+        "result": {
+          "thread": {
+            "id": "<thread-id>",
+            "extra": null,
+            "sessionId": "<session-id>",
+            "forkedFromId": null,
+            "parentThreadId": null,
+            "preview": "",
+            "ephemeral": true,
+            "section": null,
+            "sectionEnteredAt": null,
+            "historyMode": "legacy",
+            "modelProvider": "openai",
+            "createdAt": 0,
+            "updatedAt": 0,
+            "recencyAt": 0,
+            "status": {
+              "type": "idle"
+            },
+            "path": null,
+            "cwd": "<thread-cwd>",
+            "cliVersion": "0.147.0",
+            "source": "vscode",
+            "canAcceptDirectInput": true,
+            "threadSource": null,
+            "agentNickname": null,
+            "agentRole": null,
+            "gitInfo": null,
+            "name": null,
+            "turns": []
+          },
+          "model": "gpt-5",
+          "modelProvider": "openai",
+          "serviceTier": null,
+          "cwd": "<thread-cwd>",
+          "runtimeWorkspaceRoots": [
+            "<thread-cwd>"
+          ],
+          "instructionSources": [],
+          "approvalPolicy": "never",
+          "approvalsReviewer": "user",
+          "sandbox": {
+            "type": "readOnly",
+            "networkAccess": false
+          },
+          "activePermissionProfile": null,
+          "reasoningEffort": null,
+          "multiAgentMode": "explicitRequestOnly"
+        }
+      }
+    ]
+  }
+}

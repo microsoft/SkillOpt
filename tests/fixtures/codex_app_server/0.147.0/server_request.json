@@ -1,0 +1,19 @@
+{
+  "codex_cli_version": "0.147.0",
+  "source": "codex-cli 0.147.0 app-server v2 protocol schema",
+  "request": {
+    "id": "<server-request-id>",
+    "method": "item/commandExecution/requestApproval",
+    "params": {
+      "threadId": "<thread-id>",
+      "turnId": "<turn-id>",
+      "itemId": "<command-id>"
+    }
+  },
+  "expected_response": {
+    "id": "<server-request-id>",
+    "result": {
+      "decision": "decline"
+    }
+  }
+}

@@ -1,0 +1,107 @@
+{
+  "codex_cli_version": "0.147.0",
+  "capture": "recorded from codex-cli 0.147.0 app-server --stdio with paths and IDs redacted; relevant turn notifications retained",
+  "model": "deepseek-flash",
+  "effort": "low",
+  "notifications": [
+    {
+      "method": "thread/started",
+      "params": {
+        "thread": {
+          "id": "<id>",
+          "sessionId": "<sessionId>",
+          "ephemeral": true,
+          "modelProvider": "deepseek",
+          "cwd": "<cwd>",
+          "cliVersion": "0.147.0",
+          "status": {
+            "type": "idle"
+          },
+          "turns": []
+        }
+      }
+    },
+    {
+      "method": "turn/started",
+      "params": {
+        "threadId": "<threadId>",
+        "turn": {
+          "id": "<id>",
+          "items": [],
+          "status": "inProgress",
+          "error": null
+        }
+      }
+    },
+    {
+      "method": "item/completed",
+      "params": {
+        "item": {
+          "type": "reasoning",
+          "id": "<id>",
+          "summary": [],
+          "content": [
+            "The user asks: \"Reply with exactly OK.\" But there's a bunch of system context. We should just reply \"OK\". The instruction says reply with exactly OK. No tool calls needed."
+          ]
+        },
+        "threadId": "<threadId>",
+        "turnId": "<turnId>"
+      }
+    },
+    {
+      "method": "item/completed",
+      "params": {
+        "item": {
+          "type": "agentMessage",
+          "id": "<id>",
+          "text": "OK",
+          "phase": "final_answer"
+        },
+        "threadId": "<threadId>",
+        "turnId": "<turnId>"
+      }
+    },
+    {
+      "method": "thread/tokenUsage/updated",
+      "params": {
+        "threadId": "<threadId>",
+        "turnId": "<turnId>",
+        "tokenUsage": {
+          "total": {
+            "totalTokens": 16314,
+            "inputTokens": 16273,
+            "cachedInputTokens": 16128,
+            "outputTokens": 41,
+            "reasoningOutputTokens": 39
+          },
+          "last": {
+            "totalTokens": 16314,
+            "inputTokens": 16273,
+            "cachedInputTokens": 16128,
+            "outputTokens": 41,
+            "reasoningOutputTokens": 39
+          }
+        }
+      }
+    },
+    {
+      "method": "turn/completed",
+      "params": {
+        "threadId": "<threadId>",
+        "turn": {
+          "id": "<id>",
+          "status": "completed",
+          "error": null
+        }
+      }
+    }
+  ],
+  "expected": {
+    "text": "OK",
+    "usage": {
+      "prompt_tokens": 16273,
+      "completion_tokens": 41,
+      "total_tokens": 16314
+    }
+  }
+}

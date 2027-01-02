@@ -1,0 +1,81 @@
+{
+  "codex_cli_version": "0.147.0",
+  "capture": "recorded from codex-cli 0.147.0 app-server --stdio with paths and IDs redacted; relevant turn notifications retained",
+  "model": "deepseek-flash",
+  "effort": "low",
+  "interrupt_request": {
+    "id": 4,
+    "method": "turn/interrupt",
+    "params": {
+      "threadId": "<thread-id>",
+      "turnId": "<turn-id>"
+    }
+  },
+  "notifications": [
+    {
+      "method": "turn/started",
+      "params": {
+        "threadId": "<threadId>",
+        "turn": {
+          "id": "<id>",
+          "items": [],
+          "status": "inProgress",
+          "error": null
+        }
+      }
+    },
+    {
+      "method": "item/started",
+      "params": {
+        "item": {
+          "type": "userMessage",
+          "id": "<id>",
+          "content": [
+            {
+              "type": "text",
+              "text": "Write a detailed 5000-word essay about the history of computing. Do not use tools.",
+              "text_elements": []
+            }
+          ]
+        },
+        "threadId": "<threadId>",
+        "turnId": "<turnId>"
+      }
+    },
+    {
+      "method": "item/started",
+      "params": {
+        "item": {
+          "type": "reasoning",
+          "id": "<id>",
+          "summary": [],
+          "content": []
+        },
+        "threadId": "<threadId>",
+        "turnId": "<turnId>"
+      }
+    },
+    {
+      "method": "item/reasoning/textDelta",
+      "params": {
+        "threadId": "<threadId>",
+        "turnId": "<turnId>",
+        "itemId": "<itemId>",
+        "delta": "We",
+        "contentIndex": 0
+      }
+    },
+    {
+      "method": "turn/completed",
+      "params": {
+        "threadId": "<threadId>",
+        "turn": {
+          "id": "<id>",
+          "items": [],
+          "status": "interrupted",
+          "error": null
+        }
+      }
+    }
+  ]
+}

@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import traceback
 import warnings
 from typing import Any
@@ -45,6 +46,10 @@ ANSWER_SCHEMA: dict[str, Any] = {
     "required": ["final_response", "final_answer"],
     "additionalProperties": False,
 }
+
+
+def _default_working_directory() -> str:
+    return os.environ.get("CODEX_WORKING_DIRECTORY", os.getcwd())
 
 
 def render_skill_md(
@@ -1373,7 +1378,75 @@ def _run_codex_cli_exec(
     data_dirs: list[str] | None = None,
     sandbox: str | None = None,
 ) -> tuple[str, str]:
+    cli_timeout = timeout
     config = get_codex_exec_config()
+    actual_sandbox = str(sandbox or config["sandbox"])
+    validate_exec_sandbox(actual_sandbox)
+    for data_dir in data_dirs or []:
+        _validate_exec_path(data_dir)
+    for image in images or []:
+        _validate_exec_path(os.path.dirname(image) or work_dir)
+    if (
+        config.get("app_server")
+        and not config.get("profile")
+        and not os.environ.get("CODEX_PROFILE")
+        and not data_dirs
+    ):
+        deadline = time.monotonic() + timeout
+        try:
+            from skillopt.model.codex_app_server import run_codex_app_turn
+
+            attachments = [{"path": image} for image in images or []]
+            response, usage, raw = run_codex_app_turn(
+                model=model,
+                prompt=prompt,
+                attachments=attachments,
+                output_schema=None,
+                effort=str(config.get("reasoning_effort") or "") or None,
+                timeout=timeout,
+                cwd=work_dir,
+                sandbox=actual_sandbox,
+                worker_cwd=_default_working_directory(),
+                include_trace=True,
+            )
+            try:
+                from skillopt.model import codex_backend as _codex
+
+                _codex.tracker.record(
+                    "rollout",
+                    int(usage.get("prompt_tokens", 0) or 0),
+                    int(usage.get("completion_tokens", 0) or 0),
+                )
+            except Exception:
+                pass
+            return response, raw
+        except Exception as exc:  # noqa: BLE001
+            from skillopt.model.codex_app_server import (
+                is_codex_app_server_turn_started_error,
+            )
+
+            if is_codex_app_server_turn_started_error(exc):
+                # Once turn/start has been written, the server may already have
+                # executed work; replaying through codex exec could duplicate it.
+                partial_trace = str(getattr(exc, "partial_trace", "") or "")
+                if partial_trace:
+                    _persist_codex_artifacts(work_dir, partial_trace, "")
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(
+                    cmd=f"codex app-server ({type(exc).__name__}: {exc})",
+                    timeout=timeout,
+                ) from exc
+            cli_timeout = remaining
+            warnings.warn(
+                "Codex app-server target call failed before turn/start was written; "
+                "falling back to codex exec "
+                f"with {remaining:.1f}s remaining: {exc}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
     last_message_path = os.path.join(work_dir, "codex_last_message.txt")
     cmd = [
         str(config["path"]),
@@ -1389,8 +1462,6 @@ def _run_codex_cli_exec(
     reasoning_effort = str(config.get("reasoning_effort", "")).strip()
     if reasoning_effort:
         cmd.extend(["-c", f'model_reasoning_effort="{reasoning_effort}"'])
-    actual_sandbox = str(sandbox or config["sandbox"])
-    validate_exec_sandbox(actual_sandbox)
     cmd.extend(["--sandbox", actual_sandbox])
 
     approval_policy = str(config.get("approval_policy", "never")).strip()
@@ -1400,10 +1471,7 @@ def _run_codex_cli_exec(
         cmd.extend(["-c", override])
     if model:
         cmd.extend(["-m", model])
-    for data_dir in data_dirs or []:
-        _validate_exec_path(data_dir)
     for image in images or []:
-        _validate_exec_path(os.path.dirname(image) or work_dir)
         cmd.extend(["-i", image])
     # The prompt goes over stdin ("-"), as in codex_backend and the sleep
     # backend. Given a prompt argument and a piped stdin, `codex exec` also reads
@@ -1416,7 +1484,7 @@ def _run_codex_cli_exec(
             cmd,
             cwd=work_dir,
             input_text=prompt,
-            timeout=timeout,
+            timeout=cli_timeout,
         )
     except subprocess.TimeoutExpired as exc:
         stdout = _timeout_output_text(exc.stdout)
@@ -1428,6 +1496,7 @@ def _run_codex_cli_exec(
         raise
     try:
         from skillopt.model import azure_openai as _openai
+
         _openai.tracker.record("rollout", 0, 0)
     except Exception:
         pass
