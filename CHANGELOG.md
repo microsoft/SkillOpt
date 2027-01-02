@@ -176,6 +176,7 @@ All notable changes to SkillOpt are documented here. This project adheres to
   and evidence that accuracy and saved artifacts are unchanged.
 
 ### Fixed
+- Associative recall in SkillOpt-Sleep keeps accented words whole, so "règle" matches on the full word instead of the fragment "gle". ASCII matching is unchanged.
 - SkillOpt-Sleep no longer counts sessions without a recorded folder as part of
   the project it's run from. `--scope all` still includes them. An empty entry in
   a project list no longer stands for the current folder (#622).
