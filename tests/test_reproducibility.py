@@ -1,6 +1,7 @@
 """Small offline fixtures; no original experiment records or model calls."""
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -535,3 +536,23 @@ def test_finite_scores_cannot_overflow_report(sample: Path, scale: int) -> None:
     assert report["status"] == "FAIL"
     assert report["aggregation"]["comparison_status"] != "PASS"
     json.dumps(report, allow_nan=False)
+
+
+@pytest.mark.parametrize("size", [0, 2 * 1024 * 1024 + 17])
+def test_hash_exact_artifact_bytes(tmp_path: Path, size: int) -> None:
+    data = bytes(range(256)) * (size // 256) + bytes(range(size % 256))
+    path = tmp_path / "artifact"
+    path.write_bytes(data)
+    assert sha256(path) == hashlib.sha256(data).hexdigest()
+
+
+def test_results_keep_line_boundaries_and_scores(sample: Path) -> None:
+    path = sample / "results.jsonl"
+    first, second = path.read_text(encoding="utf-8").splitlines()
+    path.write_bytes(f"\r\n{first}\r\n  \n{second}".encode("utf-8"))
+    bind(sample)
+
+    report = run(sample)
+    assert report["aggregation"]["comparison_status"] == "PASS"
+    assert report["aggregation"]["n_rows"] == 2
+    assert status(report, "binding:results") == "PASS"
