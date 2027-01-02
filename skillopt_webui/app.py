@@ -70,10 +70,11 @@ def discover_configs() -> list[str]:
 
 
 def load_config(path: str) -> dict:
-    """Load a YAML config file."""
+    """Load a config file the same way training does, resolving ``_base_``."""
+    from skillopt.config import load_config as load_merged_config
+
     config_file = _resolve_project_path(path, subdir="configs")
-    with open(config_file) as f:
-        return yaml.safe_load(f)
+    return load_merged_config(str(config_file))
 
 
 # Files the trainer writes at the top of a run folder (outputs/skillopt_.../).
