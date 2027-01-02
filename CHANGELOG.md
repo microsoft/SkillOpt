@@ -7,6 +7,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
+- **Optional Dokimi environment** for Docker-verified coding tasks with forced
+  or discovery skill loading, task-level rewards and measured rollout costs.
+  Install `skillopt[dokimi]` and use a separate Dokimi checkout.
 - **Weighted selection objectives** can combine task quality, cost, turns and
   other measured metrics. Default selection stays unchanged unless you configure
   `evaluation.gate_metric: named` and `evaluation.objective`. With a named
@@ -173,6 +176,33 @@ All notable changes to SkillOpt are documented here. This project adheres to
   and evidence that accuracy and saved artifacts are unchanged.
 
 ### Fixed
+- SkillOpt-Sleep no longer counts sessions without a recorded folder as part of
+  the project it's run from. `--scope all` still includes them. An empty entry in
+  a project list no longer stands for the current folder (#622).
+- The Cursor harvester no longer mixes up two workspaces that share a storage
+  folder name, such as `/work/a-b` and `/work/a/b`, when Cursor recorded which one
+  the sessions belong to (#623).
+- The offline reproducibility check (`scripts/check_reproducibility.py`) fails a
+  file in which an object repeats a JSON key, instead of silently using the last
+  value (#631).
+- SkillOpt's core Codex `codex_exec` target and optimizer CLI calls no longer
+  wait for plugin/MCP descendants that inherit stdout or stderr. The main
+  `codex exec` process can exit after writing its last message while a descendant
+  still holds a pipe open; pipe capture then blocked every successful rollout
+  until the task timeout. Those calls now capture output through temporary
+  files, normalize line endings like text-mode pipes, and retain timeout
+  diagnostics with the original budget. The standalone SkillOpt-Sleep Codex
+  backend is outside this change.
+  Reproducibility: a call that finished while such a process was still running
+  could count as a timeout and score 0. It's now scored, so results can rise in
+  setups with long-running plugins. Output saved after a timeout now has `\n`
+  line endings, like other output.
+- DocVQA and OfficeQA read CSV split files, and OfficeQA reads JSON split files,
+  saved with a UTF-8 byte-order mark, such as Excel's "CSV UTF-8" export. In a CSV
+  file the mark became part of the first column's name, so if that was the ID
+  column, every item got ID `""`, all items shared one output directory, and
+  resume skipped the rest of the split. A JSON file failed to load. Files without
+  a mark load exactly as before (#633).
 - `optimizer.skill_aware_gate_appendix` in a structured config, or passed with
   `--cfg-options`, now takes effect. It was silently ignored, so those runs used
   the default (`true`). With `false`, skill-aware notes are applied after the
@@ -201,6 +231,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   Reproducibility: scores can change only for replies with one of these
   patterns, almost always upward. The one case that can go either way is a
   `python3` block followed by a `python` block, where the first is now used.
+- Semantic density counts leading words that span several tokens, such as
+  `DO NOT`, `MUST-NOT` or `必须`; before, they never matched. Runs with
+  `use_semantic_density: true` and such words in a custom
+  `evaluation.leading_words` list can gate differently. The default list is
+  unchanged (thanks @alibb007).
 - Chat backends that use the Responses API now send multimodal user content
   as input parts. Text parts become `input_text` and image parts become
   `input_image`, instead of the Python repr of the parts list.
@@ -411,6 +446,14 @@ All notable changes to SkillOpt are documented here. This project adheres to
   batch runners now delete those files for each pending task. Folders that
   are links, or that a finished task also uses, are left alone, and a file
   that can't be removed fails only its task (#539).
+- SpreadsheetBench removes `INPUT_PATH` and `OUTPUT_PATH` assignments from
+  generated code without breaking its syntax. The old line-based stripping left
+  fragments of multi-line assignments and emptied blocks that held only such an
+  assignment, so valid solutions failed with a SyntaxError. If the rewrite
+  fails or its result does not compile, the old line filter is tried first,
+  and the code runs unchanged only if that result does not compile either.
+  Reproducibility note: solutions that the old stripping broke now run, so
+  scores can rise relative to earlier runs (#606).
 - ALFWorld executes the action that the rollout records. The projection took
   the first `<action>` and the first `</action>` separately, so a `</action>`
   mentioned in the reasoning sent an empty action to the environment while the
@@ -518,6 +561,13 @@ All notable changes to SkillOpt are documented here. This project adheres to
   task's final answer, scored, and passed to reflection. The call now raises, as
   the `codex_exec`, `cursor_exec` and `copilot_exec` paths already do, and the
   trace of every attempt is still saved (#482).
+- The `claude_code_exec` target gets only Read and Bash through the SDK too, as
+  it already did through the CLI. Before, it could also use tools such as Write
+  and WebSearch. `claude-agent-sdk` now needs to be 0.1.36 or newer (#637).
+  Reproducibility: `claude_code_exec` runs that used the SDK (the default when
+  `claude-agent-sdk` is installed) could use more tools before, such as Write and
+  WebSearch, so their scores aren't comparable with new runs. CLI runs are
+  unchanged.
 - Claude token counts include prompt-cache tokens. Claude reports
   `input_tokens` without the tokens written to or read from the prompt cache,
   and Claude Code caches its own system prompt when prompt caching is on, so
@@ -603,6 +653,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   only. For a Qwen target it then checks the server at the URL training uses.
   A role backend training would reject, such as `target_backend: codex`, is
   now reported before launch (#575).
+- The WebUI launch check reads the backend settings from the same environment as
+  training, with `.env` and `.secrets/*.env` applied. A bad value in the shell no
+  longer blocks a launch that `.env` fixes (#635).
 - The WebUI and the research MCP server read the training output as UTF-8. On
   Windows with a Chinese, Japanese or Korean code page, the WebUI stopped
   reading at the first `—` or `→`, and the training hung (#598).
@@ -686,6 +739,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   PowerShell 5.1 read it in the ANSI code page, did not find the folder and
   stopped before anything reached `cron.log`. Run `schedule` again to replace
   an existing helper.
+- Resuming a SearchQA, DocVQA, OfficeQA or LiveMathematicianBench rollout no
+  longer glues a new row onto a last `results.jsonl` line that has no newline.
+  Both rows on that line became unreadable, so the next resume ran those tasks
+  again. The unterminated line is now ended first. Files whose last line ends
+  in a newline are appended to exactly as before.
 
 ### Security
 - Prevent managed-identity credentials from being sent to non-Azure or

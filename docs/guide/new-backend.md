@@ -17,37 +17,14 @@ built-in **`openai_compatible`** backend
 
 A single `base_url` + `api_key` pair lets you point SkillOpt at, for example:
 
-| Provider | `base_url` | Example model |
+| Server | `base_url` | Example model |
 |---|---|---|
-| DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat` |
-| Groq | `https://api.groq.com/openai/v1` | `llama-3.3-70b-versatile` |
-| Together AI | `https://api.together.xyz/v1` | `meta-llama/Llama-3.3-70B-Instruct-Turbo` |
-| Novita AI | `https://api.novita.ai/openai/v1` | `zai-org/glm-5.2` |
 | Ollama (local) | `http://localhost:11434/v1` | `qwen2.5:7b` |
 | vLLM / SGLang / TGI | `http://localhost:8000/v1` | your served model |
 | LiteLLM proxy | `http://localhost:4000` | any proxied model |
-| OpenRouter / Fireworks / xAI / … | provider base URL | provider model id |
-| OrcaRouter | `https://api.orcarouter.ai/v1` | `openai/gpt-5.5` |
-| Cheaper Inference | `https://api.cheaperinference.com/v1` | `gpt-5.4-mini` |
-| Standard Compute | `https://api.stdcmpt.com/v1` | `deepseek/deepseek-v4-flash` |
 
-[OrcaRouter](https://www.orcarouter.ai) exposes OpenAI, Anthropic, Google,
-DeepSeek and other models behind one OpenAI-compatible endpoint. Its model IDs
-are namespaced by upstream provider (e.g. `openai/gpt-5.5`,
-`anthropic/claude-sonnet-4.6`), so pass a namespaced ID as the model.
-
-Cheaper Inference model IDs are not namespaced (e.g. `gpt-5.4-mini`), so pass
-the bare ID as the model. See its [API docs](https://www.cheaperinference.com/docs)
-for the base URL and its [model list](https://www.cheaperinference.com/markets)
-for the model IDs.
-
-On [Standard Compute](https://standardcompute.com), pass a model ID exactly
-as listed by `GET https://api.stdcmpt.com/v1/models`. The optional
-`StandardCompute` router model picks one of your enabled models per request.
-The `StandardCompute` router model may route the baseline and candidate to
-different underlying models, so results are not reproducible; pin a model ID
-for training and evaluation. See its [docs](https://docs.standardcompute.com)
-for setup.
+For hosted services such as DeepSeek, Groq or Together AI, see
+[Third-Party Model Endpoints](third-party-endpoints.md).
 
 ### Python API
 
@@ -62,7 +39,7 @@ model.set_backend("openai_compatible")
 model.configure_openai_compatible(
     base_url="https://api.deepseek.com/v1",
     api_key="sk-...",
-    model="deepseek-chat",
+    model="deepseek-v4-pro",
 )
 ```
 
@@ -81,6 +58,11 @@ export OPENAI_COMPATIBLE_API_KEY="gsk_..."
 export OPENAI_COMPATIBLE_MODEL="llama-3.3-70b-versatile"
 # Optional: OPENAI_COMPATIBLE_TEMPERATURE, _MAX_TOKENS, _TIMEOUT_SECONDS
 ```
+
+The token limit field defaults to `max_tokens`. For a Bedrock optimizer that
+expects `max_completion_tokens`, export
+`OPTIMIZER_OPENAI_COMPATIBLE_TOKEN_LIMIT_FIELD=max_completion_tokens`.
+The same per-call and per-role token caps apply to either field.
 
 For direct library use, `OPTIMIZER_BACKEND=openai_compatible` and/or
 `TARGET_BACKEND=openai_compatible` select the role. The training and evaluation

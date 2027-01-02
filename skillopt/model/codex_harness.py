@@ -28,6 +28,7 @@ from skillopt.model.copilot_backend import (
     build_copilot_subprocess_env,
     parse_copilot_jsonl,
 )
+from skillopt.model.subprocess_capture import run_with_file_capture
 
 ANSWER_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -841,10 +842,13 @@ def _run_claude_code_sdk_exec(
                 + "Return structured output whose final_response preserves required <answer>...</answer> tags."
             ),
         }
+        tools = ["Read", "Bash"] if allowed_tools is None else _tools_list(allowed_tools)
         kwargs: dict[str, Any] = {
             "system_prompt": system_prompt,
             "output_format": {"type": "json_schema", "schema": ANSWER_SCHEMA},
-            "allowed_tools": _tools_list(allowed_tools) or ["Read", "Bash"],
+            # allowed_tools only skips the permission prompt. tools sets what is available.
+            "tools": tools,
+            "allowed_tools": tools,
             "cwd": str(work_dir),
             "permission_mode": permission_mode or "bypassPermissions",
             "add_dirs": _validated_add_dirs(work_dir, data_dirs, images),
@@ -1408,14 +1412,10 @@ def _run_codex_cli_exec(
     cmd.extend(["--output-last-message", last_message_path, "-"])
 
     try:
-        proc = subprocess.run(
+        returncode, stdout, stderr = run_with_file_capture(
             cmd,
             cwd=work_dir,
-            input=prompt,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
+            input_text=prompt,
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
@@ -1431,8 +1431,6 @@ def _run_codex_cli_exec(
         _openai.tracker.record("rollout", 0, 0)
     except Exception:
         pass
-    stdout = proc.stdout or ""
-    stderr = proc.stderr or ""
     last_message = ""
     if os.path.exists(last_message_path):
         with open(last_message_path, encoding="utf-8") as f:
@@ -1440,11 +1438,11 @@ def _run_codex_cli_exec(
     raw = stdout
     if stderr:
         raw = f"{raw}\n[stderr]\n{stderr}" if raw else stderr
-    if proc.returncode != 0:
+    if returncode != 0:
         _persist_codex_artifacts(work_dir, raw, last_message)
         detail = (stderr or stdout).strip()
         raise RuntimeError(
-            f"codex exec failed with exit code {proc.returncode}: {detail[:4000]}"
+            f"codex exec failed with exit code {returncode}: {detail[:4000]}"
         )
     return last_message, raw
 

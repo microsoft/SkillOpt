@@ -43,7 +43,7 @@ from skillopt.model.common import (
 BACKEND_NAME = "openai_compatible"
 
 # A neutral, widely-available default. Real deployments should set the model
-# explicitly (e.g. "deepseek-chat", "llama-3.3-70b-versatile", "qwen2.5:7b").
+# explicitly (e.g. "deepseek-v4-pro", "llama-3.3-70b-versatile", "qwen2.5:7b").
 _DEFAULT_BASE_URL = "https://api.openai.com/v1"
 
 
@@ -178,13 +178,14 @@ def _chat_messages_impl(
     timeout: float | None = None,
 ) -> tuple[Any, dict[str, int]]:
     config = _config_for(role)
+    token_limit_field = _role_env(role, "TOKEN_LIMIT_FIELD", "max_tokens")
+    if token_limit_field not in {"max_tokens", "max_completion_tokens"}:
+        raise ValueError("OPENAI_COMPATIBLE_TOKEN_LIMIT_FIELD must be max_tokens or max_completion_tokens")
     client = _get_client(role)
     kwargs: dict[str, Any] = {
         "model": deployment or config.deployment,
         "messages": messages,
-        # ``max_tokens`` (rather than ``max_completion_tokens``) is the field
-        # understood by the broadest set of OpenAI-compatible providers.
-        "max_tokens": min(max_completion_tokens, config.max_tokens),
+        token_limit_field: min(max_completion_tokens, config.max_tokens),
     }
     if config.temperature is not None:
         kwargs["temperature"] = config.temperature

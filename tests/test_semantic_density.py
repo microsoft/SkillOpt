@@ -31,6 +31,36 @@ class TestSemanticDensity(unittest.TestCase):
         density = compute_semantic_density(skill, leading_words=leading)
         self.assertAlmostEqual(density, 0.25)
 
+    def test_compute_semantic_density_multi_token_leading_words(self) -> None:
+        """Verify leading words that span several tokens are matched."""
+        # 5 words, phrase "do not" covers 2 -> 0.4 density
+        skill = "Do not skip the check."
+        self.assertAlmostEqual(compute_semantic_density(skill, ["do not"]), 0.4)
+
+        # 4 words, "MUST-NOT" splits into "must", "not" -> 2/4 density
+        skill = "MUST-NOT guess values."
+        self.assertAlmostEqual(compute_semantic_density(skill, ["MUST-NOT"]), 0.5)
+
+        # 7 CJK characters, "必须" covers 2 -> 2/7 density
+        skill = "你必须检查输入"
+        self.assertAlmostEqual(compute_semantic_density(skill, ["必须"]), 2.0 / 7.0)
+
+    def test_compute_semantic_density_overlapping_leading_words(self) -> None:
+        """Verify each word of the text counts at most once."""
+        # 2 words, all three entries match the same 2 words -> 1.0 density
+        density = compute_semantic_density("DO NOT", ["do", "not", "do not"])
+        self.assertAlmostEqual(density, 1.0)
+
+    def test_compute_semantic_density_default_list(self) -> None:
+        """Verify the default list counts every occurrence of each word."""
+        # 9 words, 7 leading (must, verify, never, always, prefer, only, strict)
+        skill = "MUST verify; NEVER guess. Always prefer ONLY strict checks."
+        self.assertAlmostEqual(compute_semantic_density(skill), 7.0 / 9.0)
+
+        # 4 words, "always" twice and "never" once -> 3/4 density
+        skill = "Always, always never stop."
+        self.assertAlmostEqual(compute_semantic_density(skill), 0.75)
+
     def test_compute_semantic_density_with_protected_regions(self) -> None:
         """Verify protected comments are excluded from density calculation."""
         skill = (

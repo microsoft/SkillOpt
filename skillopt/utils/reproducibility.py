@@ -41,6 +41,16 @@ def _git(root: Path, *args: str) -> str | None:
         return None
 
 
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Do not let the JSON decoder silently replace an earlier score or ID."""
+    fields: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"Duplicate JSON field: {key!r}")
+        fields[key] = value
+    return fields
+
+
 def _object(path: Path) -> dict[str, Any]:
     def reject_constant(value: str) -> None:
         raise ValueError(f"{path}: nonfinite JSON literal {value}")
@@ -53,6 +63,7 @@ def _object(path: Path) -> dict[str, Any]:
 
     value = json.loads(
         path.read_text(encoding="utf-8"), parse_constant=reject_constant, parse_float=finite_float,
+        object_pairs_hook=_unique_fields,
     )
     if not isinstance(value, dict):
         raise ValueError(f"{path}: expected a JSON object")
@@ -182,7 +193,7 @@ def audit(
             continue
         path = manifest_path.parent / name / "items.json"
         try:
-            rows = json.loads(path.read_text(encoding="utf-8"))
+            rows = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
             if not isinstance(rows, list):
                 raise ValueError(f"{path}: expected a JSON array")
             ids = _ids(rows, name)
@@ -257,7 +268,10 @@ def audit(
         if not available["results"]:
             check("per_item_results", "MISSING", "Per-item results.jsonl unavailable; no aggregate verdict")
             return finish()
-        rows = [json.loads(line) for line in results_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        rows = [
+            json.loads(line, object_pairs_hook=_unique_fields)
+            for line in results_path.read_text(encoding="utf-8").splitlines() if line.strip()
+        ]
         ids = _ids(rows, "results")
         duplicates = sorted(key for key, count in Counter(ids).items() if count > 1)
         check("result_duplicates", "FAIL" if duplicates else "PASS", str(duplicates))

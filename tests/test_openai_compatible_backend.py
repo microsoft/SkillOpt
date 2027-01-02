@@ -101,6 +101,33 @@ def test_optimizer_and_target_route_to_their_own_clients(monkeypatch: pytest.Mon
     assert target_calls.calls[0]["model"] == "target-model"
 
 
+def test_token_limit_field_is_configured_per_role(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _CompletionRecorder()
+    monkeypatch.setattr(backend, "_get_client", lambda role: _Client(calls))
+    monkeypatch.delenv("OPENAI_COMPATIBLE_TOKEN_LIMIT_FIELD", raising=False)
+    monkeypatch.delenv("TARGET_OPENAI_COMPATIBLE_TOKEN_LIMIT_FIELD", raising=False)
+    monkeypatch.setenv("OPTIMIZER_OPENAI_COMPATIBLE_TOKEN_LIMIT_FIELD", "max_completion_tokens")
+    backend.OPTIMIZER_CONFIG.max_tokens = 250
+
+    backend.chat_optimizer("system", "user", max_completion_tokens=512, retries=1)
+    backend.chat_target_messages([], max_completion_tokens=42, retries=1)
+
+    optimizer, target = calls.calls
+    assert optimizer["max_completion_tokens"] == 250
+    assert "max_tokens" not in optimizer
+    assert target["max_tokens"] == 42
+    assert "max_completion_tokens" not in target
+
+
+def test_unknown_token_limit_field_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _CompletionRecorder()
+    monkeypatch.setattr(backend, "_get_client", lambda role: _Client(calls))
+    monkeypatch.setenv("OPTIMIZER_OPENAI_COMPATIBLE_TOKEN_LIMIT_FIELD", "model")
+    with pytest.raises(ValueError, match="TOKEN_LIMIT_FIELD"):
+        backend.chat_optimizer("system", "user", retries=1)
+    assert not calls.calls
+
+
 def test_client_creation_is_lazy(monkeypatch: pytest.MonkeyPatch) -> None:
     builds: list[str] = []
 

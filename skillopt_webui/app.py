@@ -223,38 +223,25 @@ def build_training_env() -> dict[str, str]:
     return env
 
 
-def _load_training_config(config_file: str, cfg_options: list[str]) -> dict:
-    """Load the config the way the launched ``scripts/train.py`` will, so the
-    role backends that ``model.backend`` selects are the ones checked."""
-    from scripts import train as train_script
-
-    argv = ["--config", config_file]
+def _load_training_config(config_path: str, cfg_options: list[str], env: dict[str, str]) -> dict:
+    """Load the config like the launch will. This needs its own process because
+    importing ``scripts/train.py`` reads the backend settings from the environment."""
+    cmd = [sys.executable, str(Path(__file__).with_name("launch_check.py")), "--config", config_path]
     if cfg_options:
-        argv += ["--cfg-options", *cfg_options]
-    return train_script.load_config(train_script.parse_args(argv))
-
-
-def _role_backends(cfg: dict) -> dict[str, str]:
-    """Each role's backend, normalized and checked as set_optimizer_backend and
-    set_target_backend do (e.g. ``qwen`` -> ``qwen_chat``)."""
-    from skillopt.model.backend_config import (
-        SUPPORTED_OPTIMIZER_BACKENDS,
-        SUPPORTED_TARGET_BACKENDS,
+        cmd += ["--cfg-options", *cfg_options]
+    proc = subprocess.run(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        cwd=str(PROJECT_ROOT),
+        env=env,
     )
-    from skillopt.model.common import normalize_backend_name
-
-    backends = {}
-    for role, supported in (
-        ("optimizer", SUPPORTED_OPTIMIZER_BACKENDS),
-        ("target", SUPPORTED_TARGET_BACKENDS),
-    ):
-        backend = normalize_backend_name(cfg.get(f"{role}_backend") or "openai_chat")
-        if backend not in supported:
-            raise ValueError(
-                f"Unsupported {role} backend: {backend!r}. Supported values are {', '.join(sorted(supported))}."
-            )
-        backends[role] = backend
-    return backends
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr.strip() or f"exit code {proc.returncode}").splitlines()[-1])
+    return json.loads(proc.stdout.splitlines()[-1])
 
 
 def validate_training_config(
@@ -270,12 +257,14 @@ def validate_training_config(
     ]
     try:
         _resolve_project_path(config_path, subdir="configs")
-        # Load the path the launch passes (cwd PROJECT_ROOT), not its resolved
-        # target: a config's _base_ files are found next to the path as given.
-        cfg = _load_training_config(str(PROJECT_ROOT / config_path), cfg_options)
-        backends = _role_backends(cfg)
+        # Load the path the launch passes, not its resolved target: a config's
+        # _base_ files are found next to the path as given.
+        loaded = _load_training_config(config_path, cfg_options, env)
     except Exception as exc:
         return f"❌ Invalid config: {exc}"
+    if "error" in loaded:
+        return f"❌ {loaded['error']}"
+    backends, cfg = loaded["backends"], loaded["endpoints"]
 
     # configure_azure_openai strips config values; environment values are used as given.
     shared_endpoint = (

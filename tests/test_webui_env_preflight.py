@@ -192,6 +192,15 @@ def test_preflight_ignores_a_blank_configured_azure_endpoint(tmp_path, monkeypat
     assert "missing Azure/OpenAI-compatible endpoint for optimizer." in error
 
 
+def test_preflight_accepts_a_configured_azure_endpoint(tmp_path, monkeypatch):
+    monkeypatch.setattr(webui_app, "PROJECT_ROOT", tmp_path)
+    _clear_azure_endpoints(monkeypatch)
+    endpoint = {"optimizer_azure_openai_endpoint": "https://example.openai.azure.com/"}
+    config_path = _write_backend_config(tmp_path, "claude_code_exec", **endpoint)
+
+    assert webui_app.validate_training_config(config_path, {}) is None
+
+
 def test_preflight_accepts_the_role_first_azure_endpoint_name(tmp_path, monkeypatch):
     # azure_openai.py reads AZURE_OPENAI_OPTIMIZER_ENDPOINT as well.
     monkeypatch.setattr(webui_app, "PROJECT_ROOT", tmp_path)
@@ -296,3 +305,36 @@ def test_preflight_loads_a_symlinked_config_as_the_launch_does(tmp_path, monkeyp
     assert webui_app.validate_training_config("configs/one/preset.yaml", {}) is None
     error = webui_app.validate_training_config("configs/two/linked.yaml", {})
     assert "missing Azure/OpenAI-compatible endpoint for optimizer, target." in error
+
+
+def test_preflight_ignores_a_bad_value_that_dotenv_fixes(tmp_path, monkeypatch):
+    monkeypatch.setattr(webui_app, "PROJECT_ROOT", tmp_path)
+    _clear_azure_endpoints(monkeypatch)
+    monkeypatch.setenv("QWEN_CHAT_TEMPERATURE", "bad")
+    (tmp_path / ".env").write_text("QWEN_CHAT_TEMPERATURE=0.7\n", encoding="utf-8")
+    config_path = _write_backend_config(tmp_path, "claude")
+
+    assert webui_app.validate_training_config(config_path, {}, webui_app.build_training_env()) is None
+
+
+def test_preflight_reports_a_bad_value_in_dotenv(tmp_path, monkeypatch):
+    monkeypatch.setattr(webui_app, "PROJECT_ROOT", tmp_path)
+    _clear_azure_endpoints(monkeypatch)
+    monkeypatch.delenv("QWEN_CHAT_TEMPERATURE", raising=False)
+    (tmp_path / ".env").write_text("QWEN_CHAT_TEMPERATURE=bad\n", encoding="utf-8")
+    config_path = _write_backend_config(tmp_path, "claude")
+
+    error = webui_app.validate_training_config(config_path, {}, webui_app.build_training_env())
+
+    assert error.startswith("❌ Invalid training environment: could not convert string to float: 'bad'")
+
+
+def test_preflight_reports_an_argparse_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(webui_app, "PROJECT_ROOT", tmp_path)
+    _clear_azure_endpoints(monkeypatch)
+    config_path = _write_backend_config(tmp_path, "claude")
+
+    error = webui_app.validate_training_config(config_path, {"--not-an-option": "1"})
+
+    assert error.startswith("❌ Invalid config: ")
+    assert "argument --cfg-options: expected at least one argument" in error
