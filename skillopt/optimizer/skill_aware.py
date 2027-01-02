@@ -174,9 +174,13 @@ def consolidate_appendix_notes(
     stage) -> (text, meta)``. On ANY failure (parse, empty, exception) the original
     notes are returned unchanged, so consolidation can never lose the appendix.
     """
+    from skillopt.optimizer.appendix import _dedupe_preserve_order
     from skillopt.utils import extract_json  # local import to avoid cycles
 
-    clean = [str(n).strip() for n in (notes or []) if str(n).strip()]
+    raw_clean = [str(n).strip() for n in (notes or []) if str(n).strip()]
+    if len(raw_clean) < 2:
+        return raw_clean
+    clean = _dedupe_preserve_order(raw_clean)
     if len(clean) < 2:
         return clean
 
@@ -197,10 +201,10 @@ def consolidate_appendix_notes(
             stage="appendix_consolidate",
         )
         result = extract_json(response)
-        compacted = extract_appendix_notes(result)
+        compacted = _dedupe_preserve_order(extract_appendix_notes(result))
         # Guard: only accept a non-empty result that actually shrinks the set.
         if compacted and len(compacted) <= len(clean):
             return compacted
     except Exception:  # noqa: BLE001
         pass
-    return clean
+    return clean if len(clean) < len(raw_clean) else raw_clean
