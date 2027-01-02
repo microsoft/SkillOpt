@@ -39,6 +39,10 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Tuple
 
+from markdown_it import MarkdownIt
+
+_MARKDOWN_BLOCKS = MarkdownIt("commonmark").disable("inline")
+
 
 def _section_present(response: str, name: str) -> bool:
     # a markdown heading line (#, ##, ...) or bold line that contains `name`
@@ -58,13 +62,22 @@ def _section_contains(response: str, name: str) -> bool:
     Unlike the legacy ``section_present`` check, this opt-in operator permits
     text before and after the requested name, such as numbering, translations,
     or subtitles. Only ATX heading lines with one to six markers and up to three
-    leading spaces are inspected, so body text and other Markdown constructs do
-    not satisfy the check. ``casefold`` gives literal, Unicode-aware,
-    case-insensitive matching without interpreting regex metacharacters.
+    leading spaces outside fenced code blocks are inspected. ``casefold`` gives
+    literal, Unicode-aware, case-insensitive matching without interpreting
+    regex metacharacters.
     """
     needle = name.casefold()
     heading = re.compile(r"(?m)^ {0,3}#{1,6}(?:[ \t]+|$)([^\n]*)$")
-    return any(needle in match.group(1).casefold() for match in heading.finditer(response or ""))
+    text = response or ""
+    if "```" in text or "~~~" in text:
+        lines_and_endings = re.split(r"(\r\n?|\n)", text)
+        for token in _MARKDOWN_BLOCKS.parse(text):
+            if token.type == "fence" and token.map:
+                start, end = token.map
+                for line in range(start, end):
+                    lines_and_endings[2 * line] = ""
+        text = "".join(lines_and_endings)
+    return any(needle in match.group(1).casefold() for match in heading.finditer(text))
 
 
 _REFUSAL_PREFIXES = (
