@@ -348,11 +348,30 @@ class TestSkillSearchRoots(unittest.TestCase):
     def test_version_key_orders_release_forms_sensibly(self):
         from skillopt_sleep.skill_resolver import _version_sort_key as key
         self.assertGreater(key("2.0.0"), key("2.0.0-beta"))
+        self.assertGreater(key("2.0.0"), key("2.0.0-1"))
+        self.assertGreater(key("2.0.0"), key("2.0.0-0"))
+        self.assertGreater(key("2.0.0"), key("2.0.0-rc.1+build.99"))
         self.assertGreater(key("1.10.0"), key("1.9.0"))
         self.assertGreater(key("2.0.0-beta"), key("2.0.0-alpha"))
+        self.assertGreater(key("2.0.0-beta.10"), key("2.0.0-beta.2"))
+        self.assertGreater(key("2.0.0-10"), key("2.0.0-2"))
+        self.assertGreater(key("2.0.0.1"), key("2.0.0+20260101"))
         self.assertGreater(key("1.0.0"), key("1.0"))
         self.assertGreater(key("1.0.0"), key("1.0.0rc1"))
+        self.assertGreater(key("1.0.1rc1"), key("1.0.0"))
         self.assertGreater(key("1.0.0"), key("main"))
+
+    def test_plugin_version_prefers_stable_over_numeric_prerelease(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            claude_home = os.path.join(tmp, ".claude")
+            plugin = _canonical(os.path.join(
+                claude_home, "plugins", "cache", "market", "plugin"
+            ))
+            for version in ["2.0.0", "2.0.0-1", "2.0.0-20260101"]:
+                _write_skill(os.path.join(plugin, version, "skills"), "example-skill")
+            cfg = load_config(claude_home=claude_home)
+            roots = [r for r in skill_search_roots(cfg) if r.startswith(plugin)]
+            self.assertEqual(roots, [_canonical(os.path.join(plugin, "2.0.0", "skills"))])
 
     def test_legacy_unversioned_layout_still_works(self):
         with tempfile.TemporaryDirectory() as tmp:
