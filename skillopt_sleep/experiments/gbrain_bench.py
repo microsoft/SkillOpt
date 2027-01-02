@@ -36,6 +36,20 @@ SEED_DIRS = {
 }
 
 
+def require_splits(tasks: List[TaskRecord]) -> None:
+    """Raise ValueError unless train, val and test are each non-empty.
+
+    Held-out scoring on a reused split (or on none) would report a gain that
+    was never measured on test data, so the experiments refuse such inputs.
+    """
+    missing = [n for n in ("train", "val", "test")
+               if not any(t.split == n for t in tasks)]
+    if missing:
+        raise ValueError(
+            "experiment needs non-empty train, val and test splits; missing: "
+            + ", ".join(missing))
+
+
 def _load_jsonl(path: str) -> List[dict]:
     out: List[dict] = []
     if not os.path.exists(path):
