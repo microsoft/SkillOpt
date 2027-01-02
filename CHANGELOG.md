@@ -746,6 +746,9 @@ All notable changes to SkillOpt are documented here. This project adheres to
   @Alphaxalchemy's #129).
 
 ### Tests
+- Add focused coverage for the optimizer update-mode helpers: mode aliases and
+  the patch fallback, payload keys and labels, edit-budget truncation, and the
+  item descriptions shown to the optimizer.
 - Unit tests for `consolidate_appendix_notes`, the optimizer pass that
   compacts the skill-aware Execution Notes Appendix. They cover the skipped
   call for fewer than two notes, the request it sends, fenced and note-object
