@@ -269,6 +269,9 @@ def cmd_run(args, dry: bool = False) -> int:
                 dry=dry,
             )
         outcome = run_sleep_cycle(cfg, seed_tasks=tasks, dry_run=dry)
+    except ConfigError as exc:
+        _print_run_failure(args, "configuration_error", exc)
+        return 2
     except CursorBackendError as exc:
         _print_run_failure(args, "backend_failed", exc)
         return 1

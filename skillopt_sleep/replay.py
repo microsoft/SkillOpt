@@ -116,7 +116,7 @@ def replay_one(backend: Backend, task: TaskRecord, skill: str, memory: str,
     )
 
 
-import os
+from skillopt_sleep.replay_config import workers as replay_workers
 from concurrent.futures import ThreadPoolExecutor
 
 
@@ -159,7 +159,7 @@ def replay_batch(
     accounting has to be exact.
     """
     if workers <= 0:
-        workers = int(os.environ.get("SKILLOPT_SLEEP_WORKERS", "1") or "1")
+        workers = replay_workers()
     if workers <= 1 or len(tasks) <= 1:
         return [(t, replay_one(backend, t, skill, memory)) for t in tasks]
     results: List = [None] * len(tasks)

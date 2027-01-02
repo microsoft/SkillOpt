@@ -73,14 +73,11 @@ def multi_rollout(
     phase's dominant cost). ``workers`` defaults to the SKILLOPT_SLEEP_WORKERS
     env (capped at k); set to 1 to force serial (used by the mock tests).
     """
-    import os
+    from skillopt_sleep.replay_config import workers as replay_workers
     rs = RolloutSet(task=task)
     k = max(1, k)
     if workers <= 0:
-        try:
-            workers = int(os.environ.get("SKILLOPT_SLEEP_WORKERS", "1"))
-        except ValueError:
-            workers = 1
+        workers = replay_workers()
     workers = max(1, min(workers, k))
     if workers == 1:
         for i in range(k):

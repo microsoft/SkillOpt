@@ -1695,7 +1695,8 @@ class TestCodexBackend(unittest.TestCase):
 
             return Proc()
 
-        backend = CodexCliBackend(codex_path="codex")
+        with mock.patch.dict(os.environ, {"SKILLOPT_SLEEP_CODEX_TIMEOUT_ATTEMPTS": "3"}):
+            backend = CodexCliBackend(codex_path="codex")
         with mock.patch("skillopt_sleep.backend.subprocess.run", side_effect=fake_run), \
              mock.patch("time.sleep", lambda *_a, **_k: None):
             out = backend._call("hello")
@@ -3345,6 +3346,7 @@ class TestDiagnosticsRedaction(unittest.TestCase):
         be = CodexCliBackend.__new__(CodexCliBackend)  # no __init__ side effects
         be.timeout = 1
         be._AUTH_MARKERS = CodexCliBackend._AUTH_MARKERS
+        be._thread_local = mock.Mock()
         secret = "sk-LOGLEAK0011223344aa"
         calls = {"n": 0}
 

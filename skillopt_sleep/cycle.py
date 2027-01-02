@@ -42,6 +42,7 @@ from skillopt_sleep.multi_skill import (
     skill_group_reports,
 )
 from skillopt_sleep.replay import aggregate_scores, replay_batch
+from skillopt_sleep.replay_config import workers as replay_workers
 from skillopt_sleep.skill_resolver import resolve_skill, skill_search_roots
 from skillopt_sleep.staging import (
     SkillProposal,
@@ -789,6 +790,7 @@ def run_sleep_cycle(
     # Checked before the night writes anything (state, staging dir, evidence).
     harvest_source = normalize_transcript_source(cfg.get("transcript_source"))
     budget = _night_token_budget(cfg)
+    replay_workers()  # Validate before starting any paid mining calls.
     state = SleepState.load(cfg.state_path)
     project = _project_paths(cfg)
 

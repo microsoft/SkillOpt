@@ -656,14 +656,11 @@ def consolidate(
             # Parallelize across tasks (each multi_rollout also parallelizes its K
             # attempts). This dream phase is the dominant cost; serial execution
             # times out on real backends. Cap total in-flight at the worker env.
-            import os
             from concurrent.futures import ThreadPoolExecutor
 
+            from skillopt_sleep.replay_config import workers as replay_workers
             from skillopt_sleep.rollout import contrastive_reflect, multi_rollout
-            try:
-                _w = int(os.environ.get("SKILLOPT_SLEEP_WORKERS", "1"))
-            except ValueError:
-                _w = 1
+            _w = replay_workers()
             if _w > 1 and len(train_tasks) > 1:
                 # split the worker budget between task-parallelism and per-task K
                 task_workers = max(1, min(len(train_tasks), _w))

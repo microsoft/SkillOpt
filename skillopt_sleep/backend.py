@@ -32,6 +32,7 @@ import threading
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
+from skillopt_sleep.replay_config import codex_settings
 from skillopt_sleep.types import EditRecord, ReplayResult, TaskRecord
 
 # On Windows, console-attached children (cmd.exe shims, python) allocate a
@@ -430,7 +431,6 @@ class CliBackend(Backend):
         self.timeout = timeout
         self._tokens = 0
         self._cache: Dict[str, str] = {}
-        self.last_call_error = ""
         self.last_reflect_raw = ""
         # Guards _cache/_tokens against concurrent mutation on the opt-in
         # parallel replay path (SKILLOPT_SLEEP_WORKERS>1). The model call
@@ -438,6 +438,7 @@ class CliBackend(Backend):
         self._lock = threading.Lock()
         # Per-thread token delta for call-local accounting under parallel replay.
         self._thread_local = threading.local()
+        self.last_call_error = ""
         # Per-thread marker: set by a backend that self-reports provider usage so
         # _cached_call/_reflect skip their length-estimate (no double charge).
         # Thread-local so parallel workers can never read another worker's marker.
@@ -1678,16 +1679,26 @@ class CodexCliBackend(CliBackend):
 
     name = "codex"
 
+    # A concurrent timeout must not discard another worker's successful stdout.
+    @property
+    def last_call_error(self) -> str:
+        return getattr(self._thread_local, "last_call_error", "")
+
+    @last_call_error.setter
+    def last_call_error(self, value: str) -> None:
+        self._thread_local.last_call_error = value
+
     def __init__(
         self,
         model: str = "",
         codex_path: str = "",
-        timeout: int = 240,
+        timeout: Optional[int] = None,
         sandbox: str = "read-only",
         project_dir: str = "",
     ) -> None:
+        seconds, self.timeout_attempts, self.tool_timeout_attempts = codex_settings()
         super().__init__(model=model or os.environ.get("SKILLOPT_SLEEP_CODEX_MODEL", ""),
-                         timeout=timeout)
+                         timeout=seconds if timeout is None else timeout)
         self.codex_path = resolve_codex_path(codex_path)
         self.sandbox = sandbox
         self.project_dir = (
@@ -1731,6 +1742,7 @@ class CodexCliBackend(CliBackend):
                     input=prompt,
                 )
             except subprocess.TimeoutExpired:
+                self._thread_local.timed_out = True
                 self.last_call_error = f"codex exec timed out after {self.timeout}s"
                 return ""
             except Exception as exc:
@@ -1771,7 +1783,7 @@ class CodexCliBackend(CliBackend):
         "is not supported when using Codex", "requires a newer version of Codex",
     )
 
-    def _call(self, prompt: str, *, max_tokens: int = 1024, retries: int = 3) -> str:
+    def _call(self, prompt: str, *, max_tokens: int = 1024, retries: Optional[int] = None) -> str:
         """Retry transient empties/timeouts instead of silently returning "".
 
         An empty reply scores 0 on every judge, which deflates the held-out
@@ -1784,11 +1796,15 @@ class CodexCliBackend(CliBackend):
         import random as _r
         import time as _t
         out = ""
-        for attempt in range(max(1, retries)):
+        timeout_limit = self.timeout_attempts if retries is None else max(1, retries)
+        transient_limit = 3 if retries is None else max(1, retries)
+        for attempt in range(max(timeout_limit, transient_limit)):
             self.last_call_error = ""
+            self._thread_local.timed_out = False
             out = self._call_once(prompt, max_tokens=max_tokens)
             if out:
                 return out
+            limit = timeout_limit if self._thread_local.timed_out else transient_limit
             err = self.last_call_error or ""
             if any(m in err for m in self._AUTH_MARKERS):
                 from skillopt_sleep.staging import redact_secrets
@@ -1797,11 +1813,22 @@ class CodexCliBackend(CliBackend):
                     redact_secrets(err[:200]),
                 )
                 break  # fail fast: retrying a 401 just burns calls
-            if attempt < retries - 1:
+            if attempt < limit - 1:
                 _t.sleep(min(6.0, (2 ** attempt) * 0.5) + _r.random() * 0.3)
+            else:
+                break
         return out
 
     def attempt_with_tools(self, task, skill, memory, tools, sample_id: int = 0):
+        # Recreate the sandbox on retries so a partial output or tool log cannot leak.
+        for _ in range(self.tool_timeout_attempts):
+            self._thread_local.timed_out = False
+            result = self._tool_attempt(task, skill, memory, tools, sample_id)
+            if not self._thread_local.timed_out:
+                break
+        return result
+
+    def _tool_attempt(self, task, skill, memory, tools, sample_id):
         # Each call starts a fresh, uncached agent process, so every call is
         # already a separate attempt; ``sample_id`` needs no salt here.
         del sample_id
@@ -1884,6 +1911,7 @@ class CodexCliBackend(CliBackend):
                     input=prompt,
                 )
             except subprocess.TimeoutExpired:
+                self._thread_local.timed_out = True
                 self.last_call_error = f"codex exec (tools) timed out after {self.timeout}s"
             except Exception as exc:  # noqa: BLE001
                 self.last_call_error = f"codex exec (tools) failed: {exc}"
