@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -150,7 +151,9 @@ def _runner_cmd(project: str, backend: str, extra: str, python: str,
                 f"& {_powershell_literal(python)} {quoted} "
                 f"*>> {_powershell_literal(log)}\n"
             )
-            with open(helper_script, "w", encoding="utf-8") as f:
+            # Windows PowerShell 5.1 reads a script without a BOM in the ANSI
+            # code page, which garbles every non-ASCII path in it.
+            with open(helper_script, "w", encoding="utf-8-sig") as f:
                 f.write(content)
         except OSError as exc:
             raise ValueError(f"could not create the Windows scheduler helper: {exc}") from exc
@@ -209,7 +212,8 @@ def _validate_scheduler_text(label: str, value: str) -> None:
 def _powershell_literal(value: str) -> str:
     """Single-quoted PowerShell data literal."""
     _validate_scheduler_text("scheduler argument", value)
-    return "'" + value.replace("'", "''") + "'"
+    # PowerShell also ends a single-quoted string at these curly quotes.
+    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", value) + "'"
 
 
 def _windows_command_quote(value: str) -> str:

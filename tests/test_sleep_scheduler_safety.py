@@ -1,6 +1,7 @@
 """Safety and portability checks for the built-in sleep scheduler."""
 from __future__ import annotations
 
+import codecs
 import os
 import shlex
 import tempfile
@@ -95,6 +96,28 @@ class TestSleepSchedulerSafety(unittest.TestCase):
             self.assertIn("''", content)
             self.assertIn("-File", command)
             self.assertNotIn("run.cmd", command)
+
+    def test_windows_helper_starts_with_a_bom(self):
+        # Without it, powershell.exe (5.1) decodes the script in the ANSI code
+        # page and cannot find a project below a folder such as "José".
+        with tempfile.TemporaryDirectory(prefix="sleep-José-日本-") as project:
+            with mock.patch.object(scheduler.sys, "platform", "win32"):
+                scheduler._runner_cmd(project, "mock", "", "python.exe")
+            helper = os.path.join(project, ".skillopt-sleep", "run.ps1")
+            with open(helper, "rb") as handle:
+                raw = handle.read()
+        self.assertTrue(raw.startswith(codecs.BOM_UTF8))
+        self.assertIn(project, raw.decode("utf-8-sig"))
+
+    def test_powershell_literal_doubles_every_single_quote_character(self):
+        # PowerShell treats the curly variants as single quotes too, so one in
+        # a folder name such as "Bob\u2019s notes" would end the string early.
+        for quote in "'\u2018\u2019\u201a\u201b":
+            with self.subTest(quote=f"U+{ord(quote):04X}"):
+                self.assertEqual(
+                    scheduler._powershell_literal(f"Bob{quote}s notes"),
+                    f"'Bob{quote}{quote}s notes'",
+                )
 
 
 if __name__ == "__main__":

@@ -733,6 +733,12 @@ All notable changes to SkillOpt are documented here. This project adheres to
   (`SessionDigest.feedback_by_turn`), and a task whose last negative turn is
   followed by approval is mined as `success`. Harvesters that do not record
   turn order keep the old rule (thanks @Vidwaansinghania).
+- The nightly Windows task from `skillopt-sleep schedule` now runs when the
+  project, Python or repository path has non-ASCII characters, such as
+  `C:\Users\José`. Its helper script had no byte order mark, so Windows
+  PowerShell 5.1 read it in the ANSI code page, did not find the folder and
+  stopped before anything reached `cron.log`. Run `schedule` again to replace
+  an existing helper.
 - Resuming a SearchQA, DocVQA, OfficeQA or LiveMathematicianBench rollout no
   longer glues a new row onto a last `results.jsonl` line that has no newline.
   Both rows on that line became unreadable, so the next resume ran those tasks
