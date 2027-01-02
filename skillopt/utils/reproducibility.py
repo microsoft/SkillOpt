@@ -29,7 +29,11 @@ LIMITATIONS = [
 
 def sha256(path: Path) -> str:
     """Hash the exact local artifact bytes."""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def _git(root: Path, *args: str) -> str | None:
@@ -268,10 +272,15 @@ def audit(
         if not available["results"]:
             check("per_item_results", "MISSING", "Per-item results.jsonl unavailable; no aggregate verdict")
             return finish()
-        rows = [
-            json.loads(line, object_pairs_hook=_unique_fields)
-            for line in results_path.read_text(encoding="utf-8").splitlines() if line.strip()
-        ]
+        # Retain parsed rows for scoring, but not the whole file and all its
+        # raw lines. Keep splitlines() semantics for other line separators.
+        with results_path.open(encoding="utf-8") as stream:
+            rows = [
+                json.loads(line, object_pairs_hook=_unique_fields)
+                for raw in stream
+                for line in raw.splitlines()
+                if line.strip()
+            ]
         ids = _ids(rows, "results")
         duplicates = sorted(key for key, count in Counter(ids).items() if count > 1)
         check("result_duplicates", "FAIL" if duplicates else "PASS", str(duplicates))
