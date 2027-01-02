@@ -176,6 +176,10 @@ All notable changes to SkillOpt are documented here. This project adheres to
   and evidence that accuracy and saved artifacts are unchanged.
 
 ### Fixed
+- Treat an optimizer rewrite whose `new_skill` is `null`, a list, or another
+  non-string value as no usable rewrite, in both `rewrite_from_suggestions`
+  and `full_rewrite_minibatch` modes, instead of writing `None` or the value's
+  Python repr as the new skill (thanks @Shizoqua).
 - SkillOpt-Sleep no longer counts sessions without a recorded folder as part of
   the project it's run from. `--scope all` still includes them. An empty entry in
   a project list no longer stands for the current folder (#622).
