@@ -176,6 +176,10 @@ All notable changes to SkillOpt are documented here. This project adheres to
   and evidence that accuracy and saved artifacts are unchanged.
 
 ### Fixed
+- Keep slow-update guidance and optimizer meta-skill memory as text when the
+  optimizer returns them as a list of strings, instead of writing the list's
+  Python repr into the skill. Non-text or blank content is treated as no
+  update.
 - SkillOpt-Sleep no longer counts sessions without a recorded folder as part of
   the project it's run from. `--scope all` still includes them. An empty entry in
   a project list no longer stands for the current folder (#622).
@@ -272,7 +276,7 @@ All notable changes to SkillOpt are documented here. This project adheres to
   mostly in Chinese, Japanese or Korean. The denominator counted only ASCII words,
   so one English keyword such as `MUST` made such a skill's density about five times
   that of an equivalent English skill. Each CJK, kana or hangul character now counts
-  as one word (thanks @Shizoqua).
+  as one word.
 - SkillOpt-Sleep recall and target-skill filtering work for Chinese, Japanese
   and Korean text. Recall dropped such text and mining kept an unspaced sentence
   as one token, so related tasks never matched. CJK runs are now split into
@@ -285,18 +289,18 @@ All notable changes to SkillOpt are documented here. This project adheres to
   sessions that arrived before the replay.
 - SkillOpt-Sleep's miner records a mined task as satisfied only when the reply
   gives `"satisfied": true`. The field was read with `bool(...)`, so a string
-  such as `"false"` or `"no"` was recorded as a success (thanks @Shizoqua).
+  such as `"false"` or `"no"` was recorded as a success.
 - The OfficeQA search-query parser keeps a query that contains a comma when the
   model wrote it as JSON. A single JSON query such as `"Treasury Bulletin, 1941"`
   was split into `Treasury Bulletin` and `1941`. Only a plain-text reply is split now
-  (thanks @Shizoqua).
+ .
 - The OfficeQA `read` and `grep` tools return an observation when the file is
   missing or is not UTF-8 text. Those errors used to escape the tool loop and end
-  the attempt, so the model never received a message it could act on (thanks @Shizoqua).
+  the attempt, so the model never received a message it could act on.
 - The OpenAI-compatible and Qwen backends raise a permanent HTTP error, such as
   400 or 401, after one call instead of retrying it five times with backoff.
   Timeouts, rate limits (408 and 429), server errors (5xx) and connection failures
-  are still retried (thanks @Shizoqua).
+  are still retried.
 - OfficeQA keeps the sign and the scale of an amount when it scores an answer.
   Financial tables write a negative as `(1,234)`; the brackets were dropped as
   punctuation, so it matched `1,234` and missed `-1,234`. An answer that is one
@@ -314,49 +318,49 @@ All notable changes to SkillOpt are documented here. This project adheres to
   (U+2212) against its hyphen-minus form. PDF-extracted tables often write
   `−5.2` with U+2212, which normalized differently from the gold `-5.2`, so a
   correct answer scored 0 on EM and F1. U+2212 is now normalized to `-` before
-  the comparison, and different signs still do not match (thanks @Shizoqua).
+  the comparison, and different signs still do not match.
 - SpreadsheetBench code extraction handles a reply whose code fence is never
   closed. A reply cut off at the token limit after a ```python line made
   `extract_code` return the whole reply, so the fence line and any prose before
   it were run as Python and the attempt failed with a SyntaxError. The code
-  after the opening fence is now returned (thanks @Shizoqua).
+  after the opening fence is now returned.
 - The SpreadsheetBench ReAct auto-verify finds the output workbook named by
   `solution.py`. A relative `OUTPUT_PATH` was checked against the process
   working directory instead of the work directory where the script runs, and
   a trailing comment on the line (`OUTPUT_PATH = "out.xlsx"  # ...`) became part
   of the path. Either case reported "Output file not found" for a correct
   solution, which could make the model rewrite a working script. Both are now
-  handled (thanks @Shizoqua).
+  handled.
 - The SpreadsheetBench ReAct agent keeps going when a tool call's arguments are
   valid JSON that is not an object, such as `["echo hello"]`, `"echo hello"` or
   `null`. Such arguments raised an AttributeError in the tool loop, which ended
   the attempt and reported `agent-error` as the failure reason. They are now
-  treated like unparsable arguments (thanks @Shizoqua).
+  treated like unparsable arguments.
 - SpreadsheetBench code extraction picks the Python block when a shell block
   comes first. `extract_code` returned the first fenced block in the reply, so a
   shell example such as `pip install openpyxl` shown before the script was run as
   Python and failed with a SyntaxError. A block labelled `python`, `py` or with no
-  label is now preferred, and the old behaviour is kept when there is none (thanks @Shizoqua).
+  label is now preferred, and the old behaviour is kept when there is none.
 - The OfficeQA tool loop keeps going when a tool call's arguments are malformed
   JSON or valid JSON that is not an object. Such arguments ended the attempt with
   a JSON or AttributeError, so the model's next reply, which could hold the right
   answer, was never read. They now become an empty dict, as in the ReAct
-  SpreadsheetBench loop (thanks @Shizoqua).
+  SpreadsheetBench loop.
 - `extract_json` returns a JSON object or `None`, as its signature says. A
   ```` ```json ```` fence holding a valid array or string was returned as is,
   and the optimizer's reflection then read it as an object. A string that
   contained `patch` raised a TypeError during the patch lookup, which dropped
-  that minibatch's patch. Such a reply now returns `None` (thanks @Shizoqua).
+  that minibatch's patch. Such a reply now returns `None`.
 - The success analyst sees the trajectory memory when a step buffer is present.
   `run_success_analyst_minibatch` built its previous-steps context as the step
   buffer or the trajectory memory, so the memory was dropped whenever a step
   buffer was set. The failure analyst always keeps both. Both analysts now build
-  the same context, the step buffer first (thanks @Shizoqua).
+  the same context, the step buffer first.
 - SkillOpt-Sleep's rubric judge treats a reply with no `score` as unparsable.
   A JSON reply that had a reason but no score defaulted the score to 0.0 and
   returned the judge's reason as the rationale, so a failure could be reported
   with the judge's own words as its cause. Such a reply now returns
-  `judge-parse-failed`, as a `"score": null` reply already does (thanks @Shizoqua).
+  `judge-parse-failed`, as a `"score": null` reply already does.
 - **SkillOpt-Sleep keeps learned rules after a stray end marker.**
   `extract_learned` read up to the first `LEARNED END` marker anywhere in the
   document, so an END marker before the learned block made the block read as
@@ -371,24 +375,24 @@ All notable changes to SkillOpt are documented here. This project adheres to
   `1776.0` from a JSON float column, as the integer it is. The answer was
   compared as the text `1776.0`, which normalizes to `17760`, so a correct
   `1776` scored 0 on EM and F1. Integral floats are now written as `1776`,
-  as the OfficeQA loader already does (thanks @Shizoqua).
+  as the OfficeQA loader already does.
 - DocVQA keeps a plain gold answer as written in the split CSV. The loader ran
   `ast.literal_eval` on every answer, so `2,000,000` became the tuple text
   `(2, 0, 0)`, `1,234` became `(1, 234)`, `0.50` became `0.5` and `1e3`
   became `1000.0`, and a correct prediction lost its ANLS credit. Only a list
-  literal or a quoted string is now evaluated (thanks @Shizoqua).
+  literal or a quoted string is now evaluated.
 - SpreadsheetBench code-generation retries name the wrong cells on a sheet
   whose name contains a space. `_build_eval_feedback` matched the cell with
   `\S+`, so a report line such as `Sales Data!D2: got=None, expected=420 ✗`
   was skipped, and the model was told its output was wrong under an empty
   list of cells. The cell is now everything up to the first `!<column><row>:`,
-  and expected values stay hidden (thanks @Shizoqua).
+  and expected values stay hidden.
 - OfficeQA counts equal numbers as a match however they are written.
   `normalize_answer` kept decimal tokens as text, so `$1,234.00` did not
   match a gold answer of `1234`, nor `5.20` match `5.2`, `12.50%` match
   `12.5%` or `.5` match `0.5`, and a correct answer scored 0. Decimal tokens
   now drop trailing zeros in the fraction and get a leading `0` before a bare
-  decimal point (thanks @Shizoqua).
+  decimal point.
 - A SkillOpt-Sleep rule judge with a malformed `max_chars` or `min_chars`
   bound is reported as invalid instead of crashing the replay. Scoring called
   `int()` on the bound, so a judge imported without validation (for example
@@ -396,7 +400,7 @@ All notable changes to SkillOpt are documented here. This project adheres to
   silently used `500.5` as 500 or `true` as 1. Scoring now uses the same
   `char_bound` parser as `validate_checks`, and a bound it rejects, or a
   negative one, fails the check with `invalid char bound` in the rationale,
-  as an invalid regex does (thanks @Shizoqua).
+  as an invalid regex does.
 - The Superpowers adapter no longer reads the apostrophes in contractions as
   single quotes. `_strip_quoted` removed everything between two apostrophes,
   so `I can't run it here, so it isn't done.` lost its negation and failed
@@ -413,24 +417,24 @@ All notable changes to SkillOpt are documented here. This project adheres to
   `normalize_answer` called `.lower()` on it, so a correct prediction was
   recorded with hard=0 and an `'int' object has no attribute 'lower'` error.
   Gold answers are now compared as text, in the evaluator and in the rollout
-  rows (thanks @Shizoqua).
+  rows.
 - LiveMathematicianBench scores a `\boxed{B}` answer as the choice it names.
   Math-tuned models often box the final choice, inside `<answer>` or on the
   last line, and `parse_choice_label` read it as the label `\BOXED{B}`, so a
   correct answer scored 0. The last `\boxed{...}` is now unwrapped before the
-  label is matched (thanks @Shizoqua).
+  label is matched.
 - SkillOpt-Sleep's local `exact` scorer matches the reference as whole tokens.
   `exact_score` tested `ref in resp` on normalized text, so a reference of
   `42` scored hard=1.0 against `420`, and `arXiv:1706.0376` against
   `arXiv:1706.03762`. `keyword_soft_score` had the same substring check, so
   `form` counted as found in `information`. Both now compare on token
-  boundaries (thanks @Shizoqua).
+  boundaries.
 - A SkillOpt-Sleep `replace` edit no longer writes the same learned item twice.
   `apply_edits_detailed` skips an `add` that is already in the learned block,
   but `replace` wrote its replacement once per line the anchor matched and
   did not check the other lines, so the block could hold duplicate bullets.
   The replacement now goes in once, at the first matching line, and is
-  dropped when another line already holds it (thanks @Shizoqua).
+  dropped when another line already holds it.
 - SpreadsheetBench `single` and `multi` codegen calls go to the configured
   target backend. They built an Azure client for every chat target, so an
   `openai_compatible`, `claude_chat`, `minimax_chat` or `copilot_chat` target
@@ -670,18 +674,18 @@ All notable changes to SkillOpt are documented here. This project adheres to
   endpoint and sequence coverage (thanks @nankingjing, #123; follow-up #133).
 - Stop SearchQA `sub_em` from scoring an empty or article-only answer as a
   match, and from letting a gold answer that normalizes to empty match every
-  prediction (thanks @Shizoqua).
+  prediction.
 - Skip step-level edits whose target runs into a protected slow-update or
   appendix region, so a `replace` or `delete` can no longer remove the start
-  marker and expose the protected content (thanks @Shizoqua).
+  marker and expose the protected content.
 - Score LiveMathematicianBench answers written as `(B)`, `[B]`, or `**B**` as
-  the choice they name instead of marking them wrong (thanks @Shizoqua).
+  the choice they name instead of marking them wrong.
 - Ignore sentence-ending periods when normalizing OfficeQA answers, so a
   correct answer such as `42.` matches the gold `42` instead of scoring zero
-  exact match and F1 (thanks @Shizoqua).
+  exact match and F1.
 - Score the last `<answer>` tag in an OfficeQA response, as SearchQA and
   LiveMathematicianBench already do, so a model that revises its answer is
-  graded on the revision instead of the draft (thanks @Shizoqua).
+  graded on the revision instead of the draft.
 - Skip Claude Code, Codex and Cursor transcript lines that are cut
   mid-character or are valid JSON but not an object, instead of aborting the
   whole Sleep harvest (thanks @1AbdullahButt).
@@ -692,25 +696,25 @@ All notable changes to SkillOpt are documented here. This project adheres to
 - Treat a SearchQA gold answer given as a single string as one answer instead
   of a sequence of characters, in scoring and in the gold answers recorded on
   rollout rows. The correct answer was scored as wrong and a one-letter answer
-  as correct (thanks @Shizoqua).
+  as correct.
 - Keep the DocVQA answer when a stray `<answer>` or `</answer>` follows the
   final answer, instead of scoring the wrong text and giving a correct answer
-  ANLS 0 (thanks @Shizoqua).
+  ANLS 0.
 - Keep numeric `0` gold answers and ids when loading OfficeQA JSON splits
   instead of treating them as missing, and load integral floats such as
   `1776.0` as `1776`, so a correct integer answer is no longer scored wrong
-  (thanks @Shizoqua).
+ .
 - Detect SkillOpt-Sleep refusals written with a typographic apostrophe, such as
   `I can’t help with that.`, so the `no_refusal` rule check no longer gives a
-  bare refusal full credit (thanks @Shizoqua).
+  bare refusal full credit.
 - Ignore an `<answer>` opening tag mentioned in the reasoning before the real
   answer in SearchQA, LiveMathematicianBench and OfficeQA, as DocVQA already
   does, instead of scoring the text between them and marking a correct answer
-  wrong (thanks @Shizoqua).
+  wrong.
 - Report hard selection accuracy in the run summary's `best_selection_hard`
   and reused `final_selection_hard` instead of the gate-metric score, which
   differs under the `soft` and `mixed` gate metrics or the semantic-density
-  bonus (thanks @Shizoqua).
+  bonus.
 - SkillOpt-Sleep's Claude backend treats a non-zero `claude -p` exit as a
   failed call. In text mode the CLI prints an error result such as
   `API Error: 529 ...` to stdout and exits 1, and that text was scored and
@@ -751,7 +755,7 @@ All notable changes to SkillOpt are documented here. This project adheres to
   call for fewer than two notes, the request it sends, fenced and note-object
   replies, and that an exception, an unparseable, empty or wrong-key reply,
   or a longer result returns the original notes. The optimizer call is
-  faked, so no model is contacted (thanks @Shizoqua).
+  faked, so no model is contacted.
 - Add focused OpenCode backend coverage and opt-in real-CLI smoke tests for
   tool-aware replay and a seeded plain cycle.
 - Strengthen SkillOpt-Sleep verifier-discipline assertions, including recorded
@@ -760,11 +764,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
   schedulers (thanks @nankingjing, #122, #123).
 - Add focused coverage for the DocVQA ANLS evaluator, including the 0.5
   threshold boundary, the maximum over gold answers, and the accepted gold
-  answer formats (thanks @Shizoqua).
+  answer formats.
 - Add focused coverage for LiveMathematicianBench choice shuffling: the
   correct answer keeps its text after relabeling, evaluation batches are
   deterministic for a seed, loaded items are not mutated, and an epoch covers
-  each training item once (thanks @Shizoqua).
+  each training item once.
 
 ### Acknowledgements 🙏
 Thank you to the contributors behind this unreleased work:
