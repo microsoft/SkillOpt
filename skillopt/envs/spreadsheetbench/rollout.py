@@ -26,6 +26,7 @@ from concurrent.futures import (
 
 import openpyxl
 
+from skillopt.datasets.base import _load_json_or_jsonl
 from skillopt.envs.spreadsheetbench.react_agent import run_react
 from skillopt.envs.spreadsheetbench.evaluator import (
     evaluate, _generate_cell_names, _compare_cell_value,
@@ -43,11 +44,7 @@ from skillopt.envs.task_output import (
 def load_items(path: str) -> list[dict]:
     """Load a benchmark file. Supports both .jsonl and .json (list of dicts)."""
     if path.endswith(".json"):
-        with open(path) as f:
-            data = json.load(f)
-        if isinstance(data, dict):
-            data = data.get("data") or list(data.values())
-        return list(data)
+        return _load_json_or_jsonl(path)
     items = []
     with open(path) as f:
         for line in f:
