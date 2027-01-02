@@ -606,10 +606,12 @@ All notable changes to SkillOpt are documented here. This project adheres to
 - The LiveMathematicianBench loader normalizes choice labels with the
   evaluator's `normalize_label`. Wrapped labels such as `(B)`, `[B]` and
   `**B**` now keep the correct answer through choice shuffling, and a missing
-  correct choice is inserted in label order. Plain `A`–`Z` labels load exactly
+  correct choice is inserted in label order. Unique `A`–`Z` labels load
   as before. Reproducibility: scores change only for datasets with wrapped
   labels, or with punctuated labels whose correct choice had to be inserted.
-  An item with two different texts under one label now fails to load (#605).
+  Repeated labels now fail at load, even if the texts match. Equivalent
+  labels such as `A` and `(A)` could otherwise become two choices after
+  shuffling and prevent an exact answer from scoring (follow-up to #605).
 - `openai_chat` targets that use the Responses API (`gpt-5.4-pro`, the
   `*-codex` models, `codex-mini`) return tool calls as objects, like Chat
   Completions. They were plain dicts, so OfficeQA's tool loop failed with
