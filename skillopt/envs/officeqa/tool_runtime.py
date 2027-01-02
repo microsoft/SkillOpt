@@ -6,6 +6,8 @@ import json
 import os
 import re
 import socket
+import subprocess
+import sys
 import time
 from functools import lru_cache
 from html.parser import HTMLParser
@@ -16,6 +18,9 @@ from urllib.request import Request, urlopen
 
 _MAX_READ_CHARS = 4000
 _MAX_GREP_MATCHES = 20
+_MAX_GREP_LINE_CHARS = 4000
+_MAX_REGEX_PATTERN_CHARS = 256
+_REGEX_TIMEOUT_SECONDS = 2
 _MAX_GLOB_MATCHES = 50
 _MAX_ORACLE_PAGE_CHARS = 24000
 _MAX_ORACLE_CONTEXT_CHARS = 80000
@@ -502,7 +507,96 @@ def custom_search(
     return _format_search_payload(query, parsed)
 
 
-def run_tool(name: str, arguments: dict, *, allowed_roots: list[str], allowed_files: list[str]) -> tuple[str, str]:
+_REGEX_CHILD_SOURCE = """
+import json, re, sys
+payload = json.loads(sys.stdin.read())
+try:
+    compiled = re.compile(payload["pattern"], re.IGNORECASE)
+except re.error as exc:
+    print(json.dumps({"error": "invalid regex: " + str(exc)}))
+    sys.exit(0)
+matches, stopped, cut = [], False, False
+try:
+    with open(payload["path"], encoding="utf-8") as handle:
+        for idx, line in enumerate(handle, start=1):
+            if compiled.search(line):
+                text = line.rstrip()
+                if len(text) > payload["max_line"]:
+                    text, cut = text[: payload["max_line"]], True
+                matches.append([idx, text])
+                if len(matches) >= payload["max_matches"]:
+                    stopped = True
+                    break
+except FileNotFoundError:
+    print(json.dumps({"error": "file not found"}))
+    sys.exit(0)
+except UnicodeDecodeError:
+    print(json.dumps({"error": "file is not UTF-8 text"}))
+    sys.exit(0)
+except OSError as exc:
+    print(json.dumps({"error": exc.strerror or str(exc)}))
+    sys.exit(0)
+print(json.dumps({"matches": matches, "stopped": stopped, "cut": cut}))
+"""
+
+
+def _grep_regex(pattern: str, path: str, *, allowed_roots: list[str], allowed_files: list[str]) -> tuple[str, str]:
+    """Search a file with a regular expression in a child process that can be stopped.
+
+    Python's re module cannot be interrupted, so a catastrophic pattern would hold
+    the worker for as long as it runs. The scan runs in a short-lived isolated
+    interpreter with a wall-clock limit instead.
+    """
+    cmd = f"grep(pattern={pattern!r}, path={path!r}, regex=True)"
+    if not pattern or not path:
+        return cmd, "[grep error: missing pattern or path]"
+    if not _is_allowed(path, allowed_roots, allowed_files):
+        return cmd, "[grep error: path not allowed]"
+    if len(pattern) > _MAX_REGEX_PATTERN_CHARS:
+        return cmd, f"[grep error: regex is longer than {_MAX_REGEX_PATTERN_CHARS} characters]"
+    payload = json.dumps({
+        "pattern": pattern,
+        "path": path,
+        "max_matches": _MAX_GREP_MATCHES,
+        "max_line": _MAX_GREP_LINE_CHARS,
+    })
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-I", "-S", "-c", _REGEX_CHILD_SOURCE],
+            input=payload,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=_REGEX_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return cmd, f"[grep error: regex timed out after {_REGEX_TIMEOUT_SECONDS}s]"
+    except OSError as exc:
+        return cmd, f"[grep error: {exc.strerror or exc}]"
+    try:
+        result = json.loads(proc.stdout)
+    except ValueError:
+        return cmd, "[grep error: regex search failed]"
+    if "error" in result:
+        return cmd, f"[grep error: {result['error']}]"
+    lines = [f"{idx}: {text}" for idx, text in result["matches"]]
+    if not lines:
+        return cmd, "[no matches]"
+    if result["cut"]:
+        lines.append(f"[some lines cut at {_MAX_GREP_LINE_CHARS} characters]")
+    if result["stopped"]:
+        lines.append(f"[stopped after {_MAX_GREP_MATCHES} matches]")
+    return cmd, "\n".join(lines)
+
+
+def run_tool(
+    name: str,
+    arguments: dict,
+    *,
+    allowed_roots: list[str],
+    allowed_files: list[str],
+    grep_regex: bool = False,
+) -> tuple[str, str]:
     if name == "glob":
         pattern = str(arguments.get("pattern") or "*")
         matches: list[str] = []
@@ -549,8 +643,14 @@ def run_tool(name: str, arguments: dict, *, allowed_roots: list[str], allowed_fi
         return f"read(path={path!r}, start={start}, limit={limit})", excerpt[:_MAX_READ_CHARS] or "[empty file]"
 
     if name == "grep":
-        pattern = str(arguments.get("pattern") or "").lower()
+        raw_pattern = str(arguments.get("pattern") or "")
         path = str(arguments.get("path") or "")
+        if grep_regex and "regex" in arguments:
+            if not isinstance(arguments["regex"], bool):
+                return f"grep(pattern={raw_pattern.lower()!r}, path={path!r})", "[grep error: regex must be a boolean]"
+            if arguments["regex"]:
+                return _grep_regex(raw_pattern, path, allowed_roots=allowed_roots, allowed_files=allowed_files)
+        pattern = raw_pattern.lower()
         if not pattern or not path:
             return f"grep(pattern={pattern!r}, path={path!r})", "[grep error: missing pattern or path]"
         if not _is_allowed(path, allowed_roots, allowed_files):
