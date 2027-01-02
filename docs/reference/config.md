@@ -102,6 +102,8 @@ winner. Prefer `thinking_mode`; use `disabled` when you need the field sent.
 | `model.optimizer_qwen_chat_*` / `model.target_qwen_chat_*` | Per-role Qwen overrides, including `*_qwen_chat_thinking_mode` |
 | `model.minimax_*` | MiniMax `region`, `base_url`, `api_key`, default `minimax_model`, `temperature`, `timeout_seconds`, `max_tokens`, and `enable_thinking`; `minimax_model` applies when MiniMax is the target and no explicit target model is set |
 | `model.codex_exec_*` | Codex path, sandbox, profile, SDK mode, reasoning, network/search, and approval policy; see compatibility notes below |
+| `model.codex_exec_app_server` | Reuse persistent `codex app-server --stdio` workers instead of starting one CLI process per call |
+| `model.codex_exec_app_server_workers` | Maximum persistent Codex app-server processes, default `4` |
 | `model.claude_code_exec_*` | Claude path, profile, SDK mode, effort, and thinking-token cap |
 | `model.codex_trace_to_optimizer` | When `true` (default) and target is `codex_exec`, inject the agent's codex trace steps into the reflection prompt |
 | `model.claude_trace_to_optimizer` | When `true` (default) and target is `claude_code_exec`, inject the agent's claude trace steps into the reflection prompt |
@@ -137,6 +139,44 @@ the Codex sandbox is `workspace-write`; it cannot restrict
 `danger-full-access`. `model.codex_exec_web_search` independently selects live
 web search when true and disables web search when false. These settings are
 forwarded consistently to both SDK and CLI execution paths.
+
+Persistent Codex app-server mode creates a new ephemeral thread for every model
+call, preserving per-call context isolation while amortizing process startup.
+The optimizer and `codex_exec` target share the same bounded worker pool. Target
+threads receive the per-task workspace as their working directory while the
+worker process keeps a stable project root.
+
+This transport is **experimental** and disabled by default. It is pinned to
+Codex CLI `>=0.147.0,<0.148.0`. Only a complete first line in the form
+`codex X.Y.Z` or `codex-cli X.Y.Z` is accepted; an embedded, pre-release,
+unknown, or unsupported version fails closed to the existing one-shot
+`codex exec` path before a turn starts. Version probing, worker startup, pool
+waits, and the turn itself share the original call deadline instead of granting
+a second full timeout. Once `turn/start` is written, the server may have
+accepted the request even if its response is lost, so a failed or interrupted
+turn is reported as a failure and is neither replayed through the CLI nor
+retried by the optimizer backend after a failed turn. Any partial app-server
+trace, including streamed message and reasoning deltas from unfinished items,
+is persisted to the normal `codex_raw.txt`/`codex_trace_summary.txt` task
+artifacts for the optimizer. Named Codex profiles, including `CODEX_PROFILE`,
+keep using the one-shot path.
+
+Usage accounting reads the cumulative `total` counter for the ephemeral thread.
+The `tokens used` line in the trace uses uncached input plus output, matching
+the number printed by the one-shot `codex exec` path.
+
+Workers are long-lived within a bounded lifetime and are recycled after 50
+completed turns because Codex 0.147 keeps each ephemeral thread loaded in
+memory. Loaded MCP servers, configuration, and the spawn-time environment also
+persist across calls and across optimizer/target roles; use stateless MCP
+servers when task data must not cross that boundary. The pool default of `4` is
+independent of the target concurrency; with SearchQA's default of `24` workers,
+queue time counts against each call's timeout. Increase
+`model.codex_exec_app_server_workers` when the workload benefits from more
+parallel server processes. App-server command, reasoning, and message events
+are rendered into the same marker trace used by the CLI path, including plan and
+web-search items. Protocol fixtures under `tests/fixtures/codex_app_server/` are
+version-pinned and must be refreshed when the supported Codex CLI range changes.
 
 > [!WARNING]
 > `danger-full-access` grants the Codex process unrestricted filesystem access.

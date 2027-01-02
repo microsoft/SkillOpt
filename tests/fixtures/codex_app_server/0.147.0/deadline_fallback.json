@@ -1,0 +1,9 @@
+{
+  "codex_cli_version": "0.147.0",
+  "source": "codex-cli 0.147.0 app-server v2 protocol schema",
+  "expected": {
+    "pool_wait_uses_call_deadline": true,
+    "thread_turn_and_events_share_call_deadline": true,
+    "fallback_allowed_before_turn_start_only": true
+  }
+}

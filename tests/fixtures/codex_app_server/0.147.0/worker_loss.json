@@ -1,0 +1,6 @@
+{
+  "codex_cli_version": "0.147.0",
+  "source": "codex-cli 0.147.0 app-server v2 protocol schema",
+  "observed": "stdout reaches EOF while a caller is waiting",
+  "expected": "the waiting call fails, the worker is discarded, and a pool waiter is notified"
+}
